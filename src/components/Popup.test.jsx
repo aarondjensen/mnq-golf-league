@@ -25,7 +25,7 @@
 
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Popup } from "./Popup.jsx";
+import { Popup, ConfirmModal } from "./Popup.jsx";
 
 const tall = Array.from({ length: 200 }, (_, i) => <div key={i}>row {i}</div>);
 
@@ -98,5 +98,25 @@ describe("Popup", () => {
   it("omits the ✕ unless showClose is set", () => {
     const html = renderToStaticMarkup(<Popup onClose={() => {}}>hi</Popup>);
     expect(html).not.toContain('aria-label="Close"');
+  });
+
+  it("is announced as a modal dialog", () => {
+    const html = renderToStaticMarkup(<Popup onClose={() => {}}>hi</Popup>);
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('aria-modal="true"');
+  });
+});
+
+describe("ConfirmModal alert mode", () => {
+  const base = { title: "Heads up", message: "Need at least 2 teams", onConfirm() {}, onCancel() {} };
+  it("offers only an OK button for a notice", () => {
+    const html = renderToStaticMarkup(<ConfirmModal modal={{ ...base, alert: true }} />);
+    expect(html).toContain(">OK<");
+    expect(html).not.toContain(">Cancel<");
+  });
+  it("keeps Cancel for a real confirmation", () => {
+    const html = renderToStaticMarkup(<ConfirmModal modal={base} />);
+    expect(html).toContain(">Cancel<");
+    expect(html).toContain(">Confirm<");
   });
 });
