@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from "react";
-import { db, LF, LEAGUE_ID, _auth, _googleProvider, nativeGoogleSignIn, nativeAppleSignIn, NATIVE_APPLE_ENABLED, nativeAuthSignOut, deleteAccount, onAuthStateChanged, signInWithPopup, signInWithRedirect, getRedirectResult, signInWithEmailAndPassword, createUserWithEmailAndPassword, fetchSignInMethodsForEmail, signOut, updateProfile, sendPasswordResetEmail } from "./firebase";
+import { db, LF, subscribePendingWrites, LEAGUE_ID, _auth, _googleProvider, nativeGoogleSignIn, nativeAppleSignIn, NATIVE_APPLE_ENABLED, nativeAuthSignOut, deleteAccount, onAuthStateChanged, signInWithPopup, signInWithRedirect, getRedirectResult, signInWithEmailAndPassword, createUserWithEmailAndPassword, fetchSignInMethodsForEmail, signOut, updateProfile, sendPasswordResetEmail } from "./firebase";
 import { Capacitor } from "@capacitor/core";
 import { K, applyTheme, getCSS, FS, FW } from "./theme";
 import { LoadingPanel } from "./components/ui";
@@ -266,7 +266,12 @@ export default function GolfLeagueApp() {
   const [openFinalize, setOpenFinalize] = useState(false);
   const [forceWeek, setForceWeek] = useState(null);
   const [darkMode, setDarkMode] = useState(() => {
-    try { return localStorage.getItem("mnq_theme") === "dark"; } catch { return false; }
+    try {
+      const saved = localStorage.getItem("mnq_theme");
+      if (saved) return saved === "dark";
+    } catch { /* storage blocked — fall through to the OS preference */ }
+    // Nobody has chosen yet: follow the phone's own setting.
+    return window.matchMedia?.("(prefers-color-scheme: dark)").matches === true;
   });
 
   // ── "Turn on notifications" banner state ─────────────────────────────
@@ -308,6 +313,19 @@ export default function GolfLeagueApp() {
     appToastTimer.current = setTimeout(() => setAppToastState(null), durationMs);
   }, []);
   useEffect(() => () => { if (appToastTimer.current) clearTimeout(appToastTimer.current); }, []);
+
+  // Writes the server has not acknowledged yet. Shown as a "Saving…" chip only
+  // once a write has been pending for a moment, so ordinary saves (well under a
+  // second) never flash it — but a score stuck in the offline queue does.
+  const [slowWrites, setSlowWrites] = useState(false);
+  useEffect(() => {
+    let timer = null;
+    const unsub = subscribePendingWrites(n => {
+      if (n === 0) { clearTimeout(timer); timer = null; setSlowWrites(false); }
+      else if (!timer) timer = setTimeout(() => setSlowWrites(true), 1500);
+    });
+    return () => { unsub(); clearTimeout(timer); };
+  }, []);
 
   // ── Pull-to-refresh ──
   // Lives in lib/usePullToRefresh now. The hook call itself is below this
@@ -535,7 +553,7 @@ export default function GolfLeagueApp() {
 
   useEffect(() => {
     if (liveWeek === null || !authUser) return;
-    const weekFilters = [...LF, { field: "season", op: "==", value: 2026 }, { field: "week", op: "==", value: liveWeek }];
+    const weekFilters = [...LF, { field: "season", op: "==", value: CURRENT_SEASON }, { field: "week", op: "==", value: liveWeek }];
     const unsub = db.subscribe("league_hole_scores", weekFilters, (docs, changes) => {
       setSyncing(true);
       setHoleScores(prev => {
@@ -905,6 +923,16 @@ export default function GolfLeagueApp() {
     return rounds;
   }, []);
 
+  // db.upsert / db.deleteDoc resolve to null when Firestore rejects a write.
+  // Callers that never look at the result used to leave the user believing a
+  // score or signature had landed. Report it once, here, for every write that
+  // matters; callers still get the null and can stop their own success toast.
+  const reported = useCallback(async (what, promise) => {
+    const res = await promise;
+    if (res === null) appToast(`${what} didn't save — check your connection and try again`, "error", 4500);
+    return res;
+  }, [appToast]);
+
   const saveScore = useCallback(async (week, playerId, hole, score) => {
     const key = `w${week}_p${playerId}_h${hole}`;
     const id = `${LEAGUE_ID}_s${CURRENT_SEASON}_w${week}_p${playerId}_h${hole}`;
@@ -923,8 +951,8 @@ export default function GolfLeagueApp() {
     // checks this return value to detect silent save failures and surface
     // them via toast — without this `return`, that check always sees
     // undefined and treats every save as successful.
-    return await db.upsert("league_hole_scores", { id, league_id: LEAGUE_ID, season: CURRENT_SEASON, week, player_id: playerId, hole, score, ts: Date.now() });
-  }, []);
+    return await reported("Score", db.upsert("league_hole_scores", { id, league_id: LEAGUE_ID, season: CURRENT_SEASON, week, player_id: playerId, hole, score, ts: Date.now() }));
+  }, [reported]);
 
   const fetchWeekScores = useCallback(async (weekNum) => {
     // Serve from the warm season cache when available (0 reads). Prefix
@@ -1015,10 +1043,10 @@ export default function GolfLeagueApp() {
 
   const saveCtp = useCallback(async (data) => await db.upsert("league_ctp", { ...data, league_id: LEAGUE_ID }), []);
 
-  const saveMatchResult = useCallback(async (data) => await db.upsert("league_match_results", { ...data, league_id: LEAGUE_ID }), []);
-  const deleteMatchResult = useCallback(async (id) => await db.deleteDoc("league_match_results", id), []);
-  const saveGroupResult = useCallback(async (data) => await db.upsert("league_group_results", { ...data, league_id: LEAGUE_ID }), []);
-  const deleteGroupResult = useCallback(async (id) => await db.deleteDoc("league_group_results", id), []);
+  const saveMatchResult = useCallback(async (data) => await reported("Scorecard", db.upsert("league_match_results", { ...data, league_id: LEAGUE_ID })), [reported]);
+  const deleteMatchResult = useCallback(async (id) => await reported("Scorecard change", db.deleteDoc("league_match_results", id)), [reported]);
+  const saveGroupResult = useCallback(async (data) => await reported("Scorecard", db.upsert("league_group_results", { ...data, league_id: LEAGUE_ID })), [reported]);
+  const deleteGroupResult = useCallback(async (id) => await reported("Scorecard change", db.deleteDoc("league_group_results", id)), [reported]);
 
   const savePlayer = useCallback(async (p) => await db.upsert("league_players", { ...p, league_id: LEAGUE_ID }), []);
   const deletePlayer = useCallback(async (id) => await db.deleteDoc("league_players", id), []);
@@ -1752,6 +1780,14 @@ export default function GolfLeagueApp() {
         </div>
       </div>
 
+      {slowWrites && (
+        <div role="status" style={{
+          position: "fixed", bottom: "calc(env(safe-area-inset-bottom, 0px) + 78px)", left: "50%", transform: "translateX(-50%)",
+          background: K.card, color: K.t2, border: `1px solid ${K.warn}`, padding: "6px 14px", borderRadius: 999,
+          fontSize: FS.xs, fontWeight: FW.bold, zIndex: 1050, boxShadow: "0 4px 16px rgba(0,0,0,0.25)",
+        }}>Saving… waiting for connection</div>
+      )}
+
       {/* App-level toast */}
       {appToastMsg && (
         <>
@@ -1877,7 +1913,7 @@ export default function GolfLeagueApp() {
           );
         })}
         <div style={{ flex: 1, position: "relative", display: "flex", justifyContent: "center" }}>
-          <button onClick={() => setShowMore(!showMore)} style={{ width: "100%", background: showMore || moreItems.some(m => m.id === tab) ? K.acc + "10" : "none", border: "none", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: 2, opacity: showMore || moreItems.some(m => m.id === tab) ? 1 : .4, transition: "all .2s", padding: "4px 0", borderRadius: 8 }}>
+          <button aria-label="More" aria-expanded={showMore} onClick={() => setShowMore(!showMore)} style={{ width: "100%", background: showMore || moreItems.some(m => m.id === tab) ? K.acc + "10" : "none", border: "none", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: 2, opacity: showMore || moreItems.some(m => m.id === tab) ? 1 : .4, transition: "all .2s", padding: "4px 0", borderRadius: 8 }}>
             <span style={{ display: "flex" }}>{I.ellipsis(18, showMore || moreItems.some(m => m.id === tab) ? K.acc : K.t2)}</span>
             <span style={{ fontSize: FS.micro, fontWeight: showMore || moreItems.some(m => m.id === tab) ? FW.semibold : FW.regular, color: showMore || moreItems.some(m => m.id === tab) ? K.acc : K.t2 }}>More</span>
           </button>
@@ -1893,7 +1929,7 @@ export default function GolfLeagueApp() {
                       <div style={{ borderTop: `1px solid ${K.bdr}`, margin: "4px 0" }} />
                       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 16px" }}>
                         <span style={{ fontSize: FS.base, fontWeight: FW.regular, color: K.t1 }}>Dark Mode</span>
-                        <button onClick={(e) => { e.stopPropagation(); toggleTheme(); }} style={{
+                        <button role="switch" aria-checked={darkMode} aria-label="Dark mode" onClick={(e) => { e.stopPropagation(); toggleTheme(); }} style={{
                           width: 44, height: 24, borderRadius: 12, border: "none", cursor: "pointer",
                           background: darkMode ? K.act : K.bdr,
                           position: "relative", transition: "background .2s",
@@ -1910,6 +1946,7 @@ export default function GolfLeagueApp() {
                       </div>
                       <div style={{ borderTop: `1px solid ${K.bdr}`, margin: "4px 0" }} />
                     </>)}
+                    {isDeleteAccount && <div style={{ borderTop: `1px solid ${K.bdr}`, margin: "10px 0 4px" }} />}
                     <button onClick={() => {
                       if (isSignOut) { doSignOut(); setShowMore(false); }
                       else if (isDeleteAccount) { setDeleteErr(""); setDeletePw(""); setShowDeleteAccount(true); setShowMore(false); }

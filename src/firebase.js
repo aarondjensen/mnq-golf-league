@@ -558,6 +558,24 @@ export const getMessagingInstance = async () => {
 // each batch is a single atomic transaction (not 500 parallel network calls).
 const BATCH_LIMIT = 500;
 
+// ─── In-flight write tracker ────────────────────────────────────────────
+// setDoc/deleteDoc resolve only when the SERVER acknowledges, so offline a
+// write just stays pending. Counting them lets the UI say "Saving…" instead
+// of looking finished while a score is still sitting in the local queue.
+let _inflight = 0;
+const _inflightListeners = new Set();
+const _notifyInflight = () => _inflightListeners.forEach(fn => fn(_inflight));
+const trackWrite = async (promise) => {
+  _inflight++; _notifyInflight();
+  try { return await promise; }
+  finally { _inflight--; _notifyInflight(); }
+};
+export const subscribePendingWrites = (fn) => {
+  _inflightListeners.add(fn);
+  fn(_inflight);
+  return () => { _inflightListeners.delete(fn); };
+};
+
 export const db = {
   _q: (col, filters = []) => {
     const ref = collection(_db, col);
@@ -582,14 +600,14 @@ export const db = {
   upsert: async (col, data) => {
     if (!data.id) { console.error("db.upsert: missing id", col, data); return null; }
     try {
-      await setDoc(doc(_db, col, String(data.id)), data, { merge: true });
+      await trackWrite(setDoc(doc(_db, col, String(data.id)), data, { merge: true }));
       return data;
     } catch (e) { console.error("db.upsert error:", col, e); return null; }
   },
   set: async (col, data) => {
     if (!data.id) { console.error("db.set: missing id", col, data); return null; }
     try {
-      await setDoc(doc(_db, col, String(data.id)), data);
+      await trackWrite(setDoc(doc(_db, col, String(data.id)), data));
       return data;
     } catch (e) { console.error("db.set error:", col, e); return null; }
   },
@@ -619,7 +637,7 @@ export const db = {
     return written;
   },
   deleteDoc: async (col, id) => {
-    try { await deleteDoc(doc(_db, col, String(id))); return true; }
+    try { await trackWrite(deleteDoc(doc(_db, col, String(id)))); return true; }
     catch (e) { console.error("db.deleteDoc error:", col, e); return null; }
   },
   // Atomic mixed-op batch: ops are { type: "set"|"delete", col, id, data?,
