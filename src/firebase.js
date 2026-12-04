@@ -59,6 +59,13 @@ const FIREBASE_CONFIG = _resolveFirebaseConfig();
 
 export const LEAGUE_ID = "league_2026";
 
+// The season the app is playing. Every season-scoped read and write keys off
+// this one constant (App.jsx, Scoring.jsx via props) — change it HERE, not at
+// call sites. A rollover also touches LEAGUE_ID above, `league_2026_` in
+// firestore.rules, and LEAGUE_ID in functions/index.js; see README "Season
+// rollover" for the order.
+export const CURRENT_SEASON = 2026;
+
 const _app = initializeApp(FIREBASE_CONFIG);
 
 // ─── Firestore local cache — IndexedDB, not memory ──────────────────────

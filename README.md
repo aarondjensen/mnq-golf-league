@@ -1,15 +1,41 @@
-# React + Vite
+# MnQ Golf League
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React + Vite + Firebase (Firestore, Auth, Cloud Functions) app for the league,
+shipped as a PWA on Vercel and as Capacitor iOS/Android shells. Working
+agreement, source layout and the security model live in `CLAUDE.md`; native
+release steps in `RELEASE.md`.
 
-Currently, two official plugins are available:
+## Commands
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+| | |
+|---|---|
+| `npm run dev` | dev server — **aimed at the live league unless `.env.local` overrides it** (see `.env.example`) |
+| `npm run build` / `npm run test:run` / `npx eslint .` | the three gates every commit must pass |
+| `npm run rules` | deploy `firestore.rules` |
+| `firebase deploy --only functions` | deploy `functions/` |
 
-## React Compiler
+## Deploy order
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+1. **App** (merge to `main`; Vercel builds it).
+2. **Rules** (`npm run rules`) — after running `firestore.rules.test.mjs`; see `CLAUDE.md`.
+3. **Functions** (`firebase deploy --only functions`).
+
+Work that depends on a changed rule or function does nothing until its step runs.
+
+## Season rollover
+
+The season is not read from config, so a new year is a code change, done together:
+
+1. `CURRENT_SEASON` and `LEAGUE_ID` in `src/firebase.js`.
+2. `"league_2026_"` in `firestore.rules` (member doc ids) and `LEAGUE_ID` in `functions/index.js`.
+3. Create the commissioner's member doc for the new `LEAGUE_ID` in the Firebase console
+   (rules cannot bootstrap the first commissioner), and have players re-join.
+4. Deploy in the order above, **app first**; between steps 1 and 2 the old rules still
+   match the old ids, so do not leave them half-applied during play.
+5. Add the new season's start date to `seasonStarts` in `src/pages/Players.jsx`.
+
+Keeping `LEAGUE_ID` the same across years (and relying on the `season` field) would
+remove steps 2–3 entirely; that is a data-model decision, not a find-and-replace.
 
 ## Icons
 
@@ -33,6 +59,3 @@ absolute paths in `public/manifest.webmanifest`. Native icons (Android
 `mipmap-*`, iOS `AppIcon.appiconset`) are generated separately and are
 unaffected.
 
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.

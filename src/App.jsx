@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from "react";
-import { db, LF, subscribePendingWrites, LEAGUE_ID, _auth, _googleProvider, nativeGoogleSignIn, nativeAppleSignIn, NATIVE_APPLE_ENABLED, nativeAuthSignOut, deleteAccount, onAuthStateChanged, signInWithPopup, signInWithRedirect, getRedirectResult, signInWithEmailAndPassword, createUserWithEmailAndPassword, fetchSignInMethodsForEmail, signOut, updateProfile, sendPasswordResetEmail } from "./firebase";
+import { db, LF, CURRENT_SEASON, subscribePendingWrites, LEAGUE_ID, _auth, _googleProvider, nativeGoogleSignIn, nativeAppleSignIn, NATIVE_APPLE_ENABLED, nativeAuthSignOut, deleteAccount, onAuthStateChanged, signInWithPopup, signInWithRedirect, getRedirectResult, signInWithEmailAndPassword, createUserWithEmailAndPassword, fetchSignInMethodsForEmail, signOut, updateProfile, sendPasswordResetEmail } from "./firebase";
 import { Capacitor } from "@capacitor/core";
 import { K, applyTheme, getCSS, FS, FW } from "./theme";
 import { LoadingPanel } from "./components/ui";
@@ -101,7 +101,6 @@ const warmRouteChunk = (tab) => { ROUTE_CHUNKS[tab]?.().catch(() => {}); };
 // rounds cache. Both were declared inside the component, which made them look
 // like dependencies to every hook that read them. They depend on nothing the
 // component holds, so they are constants at module scope, where they belong.
-const CURRENT_SEASON = 2026;
 const HIST_CACHE_KEY = `mnq_hist_rounds_v1_${LEAGUE_ID}_${CURRENT_SEASON}`;
 
 // Which tab the URL hash is asking for. Reads window and nothing else, so it
@@ -159,7 +158,7 @@ export default function GolfLeagueApp() {
   // the handicap and stats pipelines, which read league_hole_scores.
   // See the boundary note at the top of lib/funScores.js.
   const [funScores, setFunScores] = useState([]);
-  const [leagueConfig, setLeagueConfig] = useState({ name: "Golf League 2026", year: 2026 });
+  const [leagueConfig, setLeagueConfig] = useState({ name: `Golf League ${CURRENT_SEASON}`, year: CURRENT_SEASON });
 
   // ── Latest-state ref for autoSeedIfReady ──
   // Replaces the previous three separate refs (scheduleRef,
