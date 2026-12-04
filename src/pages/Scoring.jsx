@@ -978,8 +978,8 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
   //   4. User linked but no match this week → silently switch to All
   //      Matches view (returning null lets the next render pick it up).
   // ═════════════════════════════════════════════════════════════════════
-  if (!course?.name) return <EmptyState icon="flag" title="Course not configured" subtitle="Commissioner needs to set up the course." />;
-  if (!matches.length) return <EmptyState icon="calendar" title="No matches this week" subtitle="Commissioner needs to set the schedule." />;
+  if (!course?.name) return <EmptyState icon="flag" title="Course not configured" subtitle={isComm ? "Set up the course in Admin → Course." : undefined} />;
+  if (!matches.length) return <EmptyState icon="calendar" title="No matches this week" subtitle={isComm ? "Set the schedule in Admin → Schedule." : undefined} />;
 
   // Onboarding fallback — a brand-new user can land here with no match of
   // their own to score (not linked to a player yet, not on a team, or
@@ -987,7 +987,7 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
   // and `t2` are non-null and crashes when reading `.player1` etc.
   if (!activeMatch && !myMatch) {
     if (!leagueUser.playerId) {
-      return <EmptyState icon="user" title="Account not linked" subtitle="Your commissioner needs to link your account to a player profile before you can score. In the meantime, you can view other matches from the Schedule tab." />;
+      return <EmptyState icon="user" title="Account not linked" subtitle="Your commissioner needs to link your account to a player profile before you can score." />;
     }
     // Linked but no match this week → auto-switch to All Matches.
     // Calling setView during render is safe here: it triggers a re-render
