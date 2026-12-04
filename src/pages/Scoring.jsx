@@ -1841,7 +1841,7 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
                   distance: sel.distance || "",
                   ...(ftMatch ? { distanceFt: parseInt(ftMatch[1], 10) } : {}),
                   approved: true,
-                  season: 2026,
+                  season,
                 });
               }
             }
@@ -2329,7 +2329,7 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
     const autoAttest = presentNonSigners.length === 0;
     const allNonSigners = allP.filter(pid => pid !== leagueUser.playerId);
 
-    await saveMatchResult({
+    return await saveMatchResult({
       ...calc,
       id: `${LEAGUE_ID}_w${week}_${t1.id}_${t2.id}`,
       week,
@@ -2344,11 +2344,12 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
     if (!existingResult) return;
     const newAttestedBy = [...new Set([...attestedBy, leagueUser.playerId])];
     const allDone = nonSignerPids.every(pid => newAttestedBy.includes(pid));
-    await saveMatchResult({
+    const saved = await saveMatchResult({
       ...existingResult,
       attestedBy: newAttestedBy,
       attested: allDone,
     });
+    if (!saved) return; // App already toasted the failure; don't claim success
     setShowFinalize(false);
     setShowEditConfirm(false);
     setToast(allDone ? "Scorecard fully attested ✓" : "Attestation recorded ✓");
@@ -2956,7 +2957,7 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
               <div style={{ marginTop: 16 }}>
                 {!isAlreadyFinalized && (
                   <>
-                    <button disabled={justSigned} onClick={async () => { setJustSigned(true); await finalizeMatch(); }} style={{ width: "100%", padding: "14px", borderRadius: 12, background: justSigned ? K.t3 : K.hcpBlue, border: "none", color: "#fff", fontSize: FS.base, fontWeight: FW.heavy, cursor: justSigned ? "default" : "pointer", opacity: justSigned ? 0.7 : 1 }}>
+                    <button disabled={justSigned} onClick={async () => { setJustSigned(true); const saved = await finalizeMatch(); if (!saved) setJustSigned(false); }} style={{ width: "100%", padding: "14px", borderRadius: 12, background: justSigned ? K.t3 : K.hcpBlue, border: "none", color: "#fff", fontSize: FS.base, fontWeight: FW.heavy, cursor: justSigned ? "default" : "pointer", opacity: justSigned ? 0.7 : 1 }}>
                       {justSigned ? "Signing..." : "Sign Scorecard"}
                     </button>
                     {!justSigned && (
@@ -3028,7 +3029,7 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
             distance: `${holeCtpFeet} ft`,
             distanceFt: holeCtpFeet,
             approved: false,
-            season: 2026,
+            season,
           });
           setToast(`CTP tagged — Hole ${holeNum}`);
           setTimeout(() => setToast(null), 2500);

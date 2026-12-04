@@ -42,7 +42,7 @@ export const getTheme = (mode = "dark") => {
     // used for branding (logo text, headers, badges). Matches the dark-mode
     // value so scorecard markings look the same in both themes.
     hcpBlue: "#3b82f6",
-    warn: "#d97706", t1: "#111827", t2: "#4b5563", t3: "#9ca3af",
+    warn: "#d97706", t1: "#111827", t2: "#4b5563", t3: "#646b78",
     gold: "#d97706", silver: "#6b7280", bronze: "#b45309",
     matchGrn: "#157a34",
   };
@@ -56,7 +56,7 @@ export const getTheme = (mode = "dark") => {
     // visually correct in dark mode — only wrong in light mode where it clashed
     // with the navy K.logoBright. Splitting them by mode resolves both cases.
     hcpBlue: "#3b82f6",
-    warn: "#fbbf24", t1: "#f1f5f9", t2: "#94a3b8", t3: "#475569",
+    warn: "#fbbf24", t1: "#f1f5f9", t2: "#94a3b8", t3: "#7c8ba1",
     gold: "#fbbf24", silver: "#94a3b8", bronze: "#d97706",
     matchGrn: "#1a8c3f",
   };
@@ -128,7 +128,7 @@ export const CARD_RADIUS = 10;    // border-radius for all list cards
 // rounds to. The two bespoke display sizes (42, 52px) are deliberate
 // one-offs and stay explicit at their call sites.
 export const FS = {
-  micro: 9,   // eyebrows, tiny uppercase labels, seed badges   (← 7, 8, 9)
+  micro: 10,  // eyebrows, tiny uppercase labels, seed badges   (← 7, 8, 9)
   xs: 11,     // sub-labels, captions, pills                    (← 10, 11)
   sm: 13,     // secondary body text, compact rows              (← 12, 13)
   base: 15,   // player/team names, primary body                (← 14, 15)

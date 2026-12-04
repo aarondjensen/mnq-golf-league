@@ -27,6 +27,29 @@ const messaging = admin.messaging();
 
 const LEAGUE_ID = "league_2026";
 
+// ─── Caller identity ─────────────────────────────────────────────────────
+// Callable functions are reachable by anyone holding the app's public config,
+// so every one of them states who may call it. Resolves the signed-in caller's
+// member doc, or throws. Mirrors the lookup revokeUserSession has always done.
+async function requireMember(request) {
+  if (!request.auth || !request.auth.uid) {
+    throw new HttpsError("unauthenticated", "Sign-in required.");
+  }
+  let snap;
+  try {
+    snap = await db.collection("league_members")
+      .where("league_id", "==", LEAGUE_ID)
+      .where("uid", "==", request.auth.uid)
+      .limit(1)
+      .get();
+  } catch (err) {
+    logger.error("requireMember: lookup failed", { uid: request.auth.uid, err: err?.message });
+    throw new HttpsError("internal", "Could not verify permissions.");
+  }
+  if (snap.empty) throw new HttpsError("permission-denied", "League members only.");
+  return snap.docs[0].data();
+}
+
 // ─── Core send helper (data-only messages) ───────────────────────────────
 // See Phase 1 commentary for the data-only format rationale.
 async function sendToPlayer(playerId, payload) {
@@ -444,10 +467,20 @@ exports.onAttendanceMarked = onDocumentWritten(
 // ═════════════════════════════════════════════════════════════════════════
 exports.sendTestPush = onCall(async (request) => {
   try {
-    const { playerId, message = "This is a test push from MnQ Golf." } = request.data || {};
-    if (!playerId) {
+    // A member may test their own device; only a commissioner may push to
+    // someone else. Without this gate anyone with the public app config could
+    // send arbitrary text to any player's phone.
+    const caller = await requireMember(request);
+    const { playerId, message: rawMessage } = request.data || {};
+    if (!playerId || typeof playerId !== "string") {
       throw new HttpsError("invalid-argument", "playerId required");
     }
+    if (caller.isCommissioner !== true && String(caller.playerId) !== playerId) {
+      throw new HttpsError("permission-denied", "You can only send a test push to your own devices.");
+    }
+    const message = typeof rawMessage === "string" && rawMessage.trim()
+      ? rawMessage.slice(0, 200)
+      : "This is a test push from MnQ Golf.";
     logger.info("Test push starting", { playerId });
 
     const result = await sendToPlayer(playerId, {
