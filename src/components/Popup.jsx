@@ -260,6 +260,7 @@ export function ConfirmModal(props) {
         }}>{m.message}</div>
       )}
       <div style={{ display: "flex", gap: 8 }}>
+        {!m.alert && (
         <button
           onClick={handleCancel}
           style={{
@@ -271,6 +272,7 @@ export function ConfirmModal(props) {
         >
           {m.cancelLabel || "Cancel"}
         </button>
+        )}
         <button
           onClick={m.onConfirm}
           style={{
@@ -280,7 +282,7 @@ export function ConfirmModal(props) {
             cursor: "pointer",
           }}
         >
-          {m.confirmLabel || "Confirm"}
+          {m.confirmLabel || (m.alert ? "OK" : "Confirm")}
         </button>
       </div>
     </Popup>

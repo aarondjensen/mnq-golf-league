@@ -1270,6 +1270,8 @@ function AdminSchedule({ groupResults, schedule, saveWeekSchedule, applySchedule
   const [setupDirty, setSetupDirty] = useState(false);
   const [savingSetup, setSavingSetup] = useState(false);
   const { confirm, confirmModal } = useConfirm();
+  // One-button notice on the shared modal; replaces the browser alert().
+  const notify = (message, title = "Heads up") => confirm({ title, message, alert: true, confirmLabel: "OK" });
   // Local editing state for seeded-matchups pairings. Swaps update this; Save commits
   // to Firestore. Prior design auto-saved on every tap but stale closures were silently
   // overwriting saves. This pattern matches the rest of the Setup tab's Save flow.
@@ -1425,8 +1427,8 @@ function AdminSchedule({ groupResults, schedule, saveWeekSchedule, applySchedule
   };
 
   const generate = async () => {
-    if (teams.length < 2) return alert("Need at least 2 teams");
-    if (!cfg.startDate) return alert("Set a season start date");
+    if (teams.length < 2) return notify("Need at least 2 teams");
+    if (!cfg.startDate) return notify("Set a season start date");
     // Week counts always match by construction — totalWeeks is now derived from subTotal.
 
     // ── Sequential schedule model ──
@@ -1546,7 +1548,7 @@ function AdminSchedule({ groupResults, schedule, saveWeekSchedule, applySchedule
     const maxPossibleRR = preservedRRCount + availableRounds.length;
     let rrTargetEffective = rrWeekCount;
     if (rrTargetEffective > maxPossibleRR) {
-      alert(
+      notify(
         `Round-Robin configured for ${rrTargetEffective} weeks, but only ` +
         `${maxPossibleRR} unique matchup sets are available for ${teams.length} teams` +
         (preservedRRCount > 0 ? ` (${preservedRRCount} preserved week${preservedRRCount === 1 ? "" : "s"} already consume a round each)` : "") +
@@ -1790,7 +1792,7 @@ function AdminSchedule({ groupResults, schedule, saveWeekSchedule, applySchedule
       await applyScheduleOps(ops);
     } catch (e) {
       console.error("runGenerate: schedule write failed — nothing was changed:", e);
-      alert(`Schedule generation failed — no changes were saved.\n\n${e?.message || e}`);
+      notify(`Schedule generation failed — no changes were saved.\n\n${e?.message || e}`);
       setGenerating(false);
       return;
     }
@@ -2759,9 +2761,9 @@ function AdminSchedule({ groupResults, schedule, saveWeekSchedule, applySchedule
                 })) {
                   const count = (await autoSeedIfReady(lastRRLockedWeek)) || 0;
                   if (count > 0) {
-                    alert(`Seeded ${count} week${count === 1 ? "" : "s"}.`);
+                    notify(`Seeded ${count} week${count === 1 ? "" : "s"}.`);
                   } else {
-                    alert("No weeks needed seeding, or not enough data to seed.");
+                    notify("No weeks needed seeding, or not enough data to seed.");
                   }
                 }
               };
@@ -2921,7 +2923,7 @@ function AdminSchedule({ groupResults, schedule, saveWeekSchedule, applySchedule
         const playoffRounds = leagueConfig.playoffRounds || [];
         const roundDef = playoffRounds[playoffRound - 1];
         if (!roundDef || !roundDef.matchups || !roundDef.matchups.length) {
-          alert("No playoff matchups configured for this round. Go to Schedule → Edit Setup to configure the playoff bracket.");
+          notify("No playoff matchups configured for this round. Go to Schedule → Edit Setup to configure the playoff bracket.");
           return;
         }
 
@@ -2932,7 +2934,7 @@ function AdminSchedule({ groupResults, schedule, saveWeekSchedule, applySchedule
           const playoffWeeksList = schedule.filter(s => s.isPlayoff === true).sort((a, b) => a.week - b.week);
           const prevPlayoffWeek = playoffWeeksList[playoffRound - 2]; // 0-indexed: round 2 → index 0
           if (!prevPlayoffWeek || !prevPlayoffWeek.matches || prevPlayoffWeek.matches.length === 0) {
-            alert(`Previous playoff round (Week ${prevPlayoffWeek?.week || "?"}) has no matches yet. Seed that week first.`);
+            notify(`Previous playoff round (Week ${prevPlayoffWeek?.week || "?"}) has no matches yet. Seed that week first.`);
             return;
           }
           const prevResults = (matchResults || []).filter(r => r.week === prevPlayoffWeek.week);
@@ -2971,7 +2973,7 @@ function AdminSchedule({ groupResults, schedule, saveWeekSchedule, applySchedule
             prevLosers.push(d >= 0 ? r.team2Id : r.team1Id);
           });
           if (unresolved.length) {
-            alert(
+            notify(
               `Previous playoff round (Week ${prevPlayoffWeek.week}) has no result yet for: ` +
               `${unresolved.join(", ")}. Finalize those matches first.`
             );
@@ -3103,7 +3105,7 @@ function AdminSchedule({ groupResults, schedule, saveWeekSchedule, applySchedule
               ).join(" AND ");
               conflictLines.push(`  • ${s}\n    both resolve to ${nameFor(teamId)}`);
             }
-            alert(
+            notify(
               `BRACKET CONFIG ERROR — duplicate teams\n\n` +
               `The bracket for this round has two slots that point to the same ` +
               `team, so the seeding can't produce a valid bracket.\n\n` +
@@ -3116,7 +3118,7 @@ function AdminSchedule({ groupResults, schedule, saveWeekSchedule, applySchedule
               `3. Save, then come back here and try Seed Week again.`
             );
           } else {
-            alert("Could not resolve all matchups. Make sure previous rounds are finalized and bracket is configured correctly.");
+            notify("Could not resolve all matchups. Make sure previous rounds are finalized and bracket is configured correctly.");
           }
           return;
         }
@@ -3182,7 +3184,7 @@ function AdminSchedule({ groupResults, schedule, saveWeekSchedule, applySchedule
         }
       }
 
-      if (!matches.length) { alert("Not enough data to seed this week."); return; }
+      if (!matches.length) { notify("Not enough data to seed this week."); return; }
 
       const roundName = isPlayoff
         ? ((leagueConfig.playoffRounds || [])[playoffRound - 1]?.name || `Playoff Round ${playoffRound}`)
@@ -3348,7 +3350,7 @@ function AdminSchedule({ groupResults, schedule, saveWeekSchedule, applySchedule
         await applyScheduleOps(ops);
       } catch (e) {
         console.error("doRainOut: schedule write failed — nothing was changed:", e);
-        alert(`Rain out failed — no changes were saved.\n\n${e?.message || e}`);
+        notify(`Rain out failed — no changes were saved.\n\n${e?.message || e}`);
         return;
       }
 
@@ -3441,7 +3443,7 @@ function AdminSchedule({ groupResults, schedule, saveWeekSchedule, applySchedule
                     await applyScheduleOps(ops);
                   } catch (e) {
                     console.error("undo rain out: schedule write failed — nothing was changed:", e);
-                    alert(`Undo rain out failed — no changes were saved.\n\n${e?.message || e}`);
+                    notify(`Undo rain out failed — no changes were saved.\n\n${e?.message || e}`);
                     return;
                   }
 
@@ -4073,6 +4075,8 @@ function AdminScoring({ scoring, saveScoringRules, leagueConfig, saveLeagueConfi
   const setCfg = cfgForm.setValue;
   const dirty = rulesForm.isDirty || cfgForm.isDirty;
   const { confirm, confirmModal } = useConfirm();
+  // One-button notice on the shared modal; replaces the browser alert().
+  const notify = (message, title = "Heads up") => confirm({ title, message, alert: true, confirmLabel: "OK" });
 
   const save = async () => {
     try {
@@ -4080,7 +4084,7 @@ function AdminScoring({ scoring, saveScoringRules, leagueConfig, saveLeagueConfi
       await cfgForm.save();
     } catch (e) {
       console.error("AdminScoring save failed:", e);
-      alert("Save failed: " + e.message);
+      notify("Save failed: " + e.message);
     }
   };
 
