@@ -16,6 +16,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm --prefix functions ci --no-audit --no-fund
+      - run: node --test functions/index.load.test.cjs
       - run: npx eslint .
       - run: npm run test:run
       - run: npm run build
