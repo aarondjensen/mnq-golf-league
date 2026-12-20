@@ -16,14 +16,17 @@
 //
 // Deploy: `firebase deploy --only functions` from repo root.
 
-const admin = require("firebase-admin");
+const { initializeApp } = require("firebase-admin/app");
+const { getAuth } = require("firebase-admin/auth");
+const { getFirestore } = require("firebase-admin/firestore");
+const { getMessaging } = require("firebase-admin/messaging");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { onDocumentWritten } = require("firebase-functions/v2/firestore");
 const logger = require("firebase-functions/logger");
 
-admin.initializeApp();
-const db = admin.firestore();
-const messaging = admin.messaging();
+initializeApp();
+const db = getFirestore();
+const messaging = getMessaging();
 
 const LEAGUE_ID = "league_2026";
 
@@ -554,7 +557,7 @@ exports.revokeUserSession = onCall(async (request) => {
       throw new HttpsError("invalid-argument", "targetUid required.");
     }
 
-    await admin.auth().revokeRefreshTokens(targetUid);
+    await getAuth().revokeRefreshTokens(targetUid);
     logger.info("revokeUserSession complete", { callerUid, targetUid });
     return { ok: true, targetUid };
   } catch (err) {
