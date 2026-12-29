@@ -14,6 +14,7 @@ import { autoSeedIfReady as autoSeedIfReadyLib } from "./lib/scheduleAutoSeed";
 import { LoadingScreen, AuthScreen, JoinScreen } from "./pages/Auth";
 import ErrorBoundary from "./ErrorBoundary";
 import { Popup } from "./components/Popup";
+import { UpdateBanner } from "./components/UpdateBanner";
 
 // Fix #2: Lazy-load page components — Vite will code-split each into its own chunk.
 // Only the active tab's code is downloaded and parsed on navigation.
@@ -1882,6 +1883,8 @@ export default function GolfLeagueApp() {
           )}
         </button>
       )}
+
+      <UpdateBanner check={hasNewBundle} />
 
       <div className="bottom-nav" style={{ margin: "0 auto" }}>
         {tabs.map(t => {
