@@ -8,6 +8,10 @@ import { calcPlayerHcp } from "./lib/handicap";
 import { classifyScoreHole } from "./lib/individualRounds";
 import { DEFAULT_SCORING, serializeSeedWeeks, deserializeLeagueConfig } from "./lib/leagueConfig";
 import { weekFullyAttested } from "./lib/matches";
+import { attesterPids } from "./lib/attest";
+import { startNewSeason } from "./lib/seasonRollover";
+import { seasonChampion } from "./lib/champion";
+import { isSeasonComplete } from "./lib/seasonPhase";
 import { usePullToRefresh } from "./lib/usePullToRefresh";
 import { computeUpcomingBanner } from "./lib/upcomingBanner";
 import { autoSeedIfReady as autoSeedIfReadyLib } from "./lib/scheduleAutoSeed";
@@ -101,7 +105,7 @@ const warmRouteChunk = (tab) => { ROUTE_CHUNKS[tab]?.().catch(() => {}); };
 // rounds cache. Both were declared inside the component, which made them look
 // like dependencies to every hook that read them. They depend on nothing the
 // component holds, so they are constants at module scope, where they belong.
-const HIST_CACHE_KEY = `mnq_hist_rounds_v1_${LEAGUE_ID}_${CURRENT_SEASON}`;
+const histCacheKey = (season) => `mnq_hist_rounds_v1_${LEAGUE_ID}_${season}`;
 
 // Which tab the URL hash is asking for. Reads window and nothing else, so it
 // lives at module scope — inside the component it looked like a dependency to
@@ -162,6 +166,11 @@ export default function GolfLeagueApp() {
   // See the boundary note at the top of lib/funScores.js.
   const [funScores, setFunScores] = useState([]);
   const [leagueConfig, setLeagueConfig] = useState({ name: `Golf League ${CURRENT_SEASON}`, year: CURRENT_SEASON });
+  // CURRENT_SEASON is only the fallback for a config that has never been rolled
+  // over; "Start new season" writes config.season.
+  const season = leagueConfig.season || CURRENT_SEASON;
+  const [configLoaded, setConfigLoaded] = useState(false);
+  const loadedSeasonRef = useRef(null);
 
   // ── Latest-state ref for autoSeedIfReady ──
   // Replaces the previous three separate refs (scheduleRef,
@@ -538,7 +547,25 @@ export default function GolfLeagueApp() {
     // deserializeLeagueConfig restores customSeedWeeks from its Firestore-legal
     // array-of-maps shape back to the nested array the app uses.
     unsubs.push(db.subscribe("league_config", LF, (docs) => {
-      if (docs.length) setLeagueConfig(deserializeLeagueConfig(docs[0]));
+      if (docs.length) {
+        const cfg = deserializeLeagueConfig(docs[0]);
+        const next = cfg.season || CURRENT_SEASON;
+        // Dropped here, before pages re-render, so none of them can read last
+        // season's scores out of a cache.
+        if (loadedSeasonRef.current !== null && loadedSeasonRef.current !== next) {
+          seasonScoresCacheRef.current = null;
+          allScoresCacheRef.current = null;
+          historicalRoundsRef.current = null;
+          setHoleScores({});
+        }
+        loadedSeasonRef.current = next;
+        setLeagueConfig({ ...cfg, year: next });
+      } else if (loadedSeasonRef.current === null) {
+        // An empty cache answers before the server does; remember what the
+        // pages were told, so a later season still clears their caches.
+        loadedSeasonRef.current = CURRENT_SEASON;
+      }
+      setConfigLoaded(true);
     }));
 
     // Subscribed rather than read once: on a weak signal a one-time read can
@@ -561,7 +588,7 @@ export default function GolfLeagueApp() {
 
   useEffect(() => {
     if (liveWeek === null || !authUser) return;
-    const weekFilters = [...LF, { field: "season", op: "==", value: CURRENT_SEASON }, { field: "week", op: "==", value: liveWeek }];
+    const weekFilters = [...LF, { field: "season", op: "==", value: season }, { field: "week", op: "==", value: liveWeek }];
     const unsub = db.subscribe("league_hole_scores", weekFilters, (docs, changes) => {
       setSyncing(true);
       setHoleScores(prev => {
@@ -823,7 +850,7 @@ export default function GolfLeagueApp() {
   //      tab-flipping cost ~1,600 reads per flip.
   //
   // The caching is tiered by mutability:
-  //   • HISTORICAL (seasons < CURRENT_SEASON): immutable. Per-round
+  //   • HISTORICAL (seasons before this one): immutable. Per-round
   //     aggregates ({season, week, gross} per player) are computed once
   //     from a single full-collection read and persisted to localStorage.
   //     Cost after first load on a device: 0 reads, forever. Invalidated
@@ -850,7 +877,7 @@ export default function GolfLeagueApp() {
   const seasonScoresCacheRef = useRef(null);
   const historicalRoundsRef = useRef(null);
   // Versioned key: bump v1 if the stored shape ever changes. Scoped to
-  // CURRENT_SEASON because "historical" means "seasons before this one" —
+  // the season because "historical" means "seasons before this one" —
   // rolling the season constant forward naturally invalidates the cache.
 
   // Aggregate raw hole-score docs into completed 9-hole rounds, keyed by
@@ -899,7 +926,7 @@ export default function GolfLeagueApp() {
     return byPlayer;
   };
 
-  // Historical rounds (seasons < CURRENT_SEASON). Resolution order:
+  // Historical rounds (seasons before this one). Resolution order:
   // in-memory ref → localStorage → one full-collection Firestore read.
   // The bootstrap read is the only place the whole collection is ever
   // fetched now, and it happens at most once per device (per cache key).
@@ -909,7 +936,7 @@ export default function GolfLeagueApp() {
   const loadHistoricalRounds = useCallback(async () => {
     if (historicalRoundsRef.current) return historicalRoundsRef.current;
     try {
-      const raw = localStorage.getItem(HIST_CACHE_KEY);
+      const raw = localStorage.getItem(histCacheKey(season));
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && parsed.v === 1 && parsed.rounds && typeof parsed.rounds === "object") {
@@ -929,17 +956,17 @@ export default function GolfLeagueApp() {
       console.error("loadHistoricalRounds: fetch failed, not caching:", e);
       return {};
     }
-    const histDocs = docs.filter(r => r.season < CURRENT_SEASON);
+    const histDocs = docs.filter(r => r.season < season);
     const rounds = aggregateRounds(histDocs);
     historicalRoundsRef.current = rounds;
-    try { localStorage.setItem(HIST_CACHE_KEY, JSON.stringify({ v: 1, rounds })); } catch {} // quota/eviction → just refetch next session
+    try { localStorage.setItem(histCacheKey(season), JSON.stringify({ v: 1, rounds })); } catch {} // quota/eviction → just refetch next session
     if (!seasonScoresCacheRef.current) {
       const flat = {};
-      docs.forEach(r => { if (r.season === CURRENT_SEASON) flat[`w${r.week}_p${r.player_id}_h${r.hole}`] = r.score; });
+      docs.forEach(r => { if (r.season === season) flat[`w${r.week}_p${r.player_id}_h${r.hole}`] = r.score; });
       seasonScoresCacheRef.current = flat;
     }
     return rounds;
-  }, []);
+  }, [season]);
 
   // db.upsert / db.deleteDoc resolve to null when Firestore rejects a write.
   // Callers that never look at the result used to leave the user believing a
@@ -953,7 +980,7 @@ export default function GolfLeagueApp() {
 
   const saveScore = useCallback(async (week, playerId, hole, score) => {
     const key = `w${week}_p${playerId}_h${hole}`;
-    const id = `${LEAGUE_ID}_s${CURRENT_SEASON}_w${week}_p${playerId}_h${hole}`;
+    const id = `${LEAGUE_ID}_s${season}_w${week}_p${playerId}_h${hole}`;
     setHoleScores(prev => ({ ...prev, [key]: score }));
     // Write through to the season cache (keeps fetchSeasonScores /
     // fetchWeekScores / fetchAllScores consistent with what was just
@@ -969,8 +996,8 @@ export default function GolfLeagueApp() {
     // checks this return value to detect silent save failures and surface
     // them via toast — without this `return`, that check always sees
     // undefined and treats every save as successful.
-    return await reported("Score", db.upsert("league_hole_scores", { id, league_id: LEAGUE_ID, season: CURRENT_SEASON, week, player_id: playerId, hole, score, ts: Date.now() }));
-  }, [reported]);
+    return await reported("Score", db.upsert("league_hole_scores", { id, league_id: LEAGUE_ID, season, week, player_id: playerId, hole, score, ts: Date.now() }));
+  }, [reported, season]);
 
   const fetchWeekScores = useCallback(async (weekNum) => {
     // Serve from the warm season cache when available (0 reads). Prefix
@@ -985,23 +1012,23 @@ export default function GolfLeagueApp() {
       }
       return scores;
     }
-    const docs = await db.get("league_hole_scores", [...LF, { field: "season", op: "==", value: CURRENT_SEASON }, { field: "week", op: "==", value: weekNum }]);
+    const docs = await db.get("league_hole_scores", [...LF, { field: "season", op: "==", value: season }, { field: "week", op: "==", value: weekNum }]);
     const scores = {};
     docs.forEach(r => { scores[`w${r.week}_p${r.player_id}_h${r.hole}`] = r.score; });
     return scores;
-  }, []);
+  }, [season]);
 
   const fetchSeasonScores = useCallback(async () => {
     // Copy-on-return so callers that setState the result own an immutable
     // snapshot — subsequent write-through patches to the cache can't
     // mutate a page's already-rendered data out from under it.
     if (seasonScoresCacheRef.current) return { ...seasonScoresCacheRef.current };
-    const docs = await db.get("league_hole_scores", [...LF, { field: "season", op: "==", value: CURRENT_SEASON }]);
+    const docs = await db.get("league_hole_scores", [...LF, { field: "season", op: "==", value: season }]);
     const scores = {};
     docs.forEach(r => { scores[`w${r.week}_p${r.player_id}_h${r.hole}`] = r.score; });
     seasonScoresCacheRef.current = scores;
     return { ...scores };
-  }, []);
+  }, [season]);
 
   // Derived rounds across all seasons, in the exact shape the old
   // full-collection fetchAllScores returned: { [pid]: [{season, week,
@@ -1041,7 +1068,7 @@ export default function GolfLeagueApp() {
       if (pStart < 1 || hStart <= pStart) continue;
       const holeSeg = k.slice(hStart + 2);
       seasonDocs.push({
-        season: CURRENT_SEASON,
+        season,
         week: Number(k.slice(1, pStart)),
         player_id: k.slice(pStart + 2, hStart),
         hole: /^[0-8]$/.test(holeSeg) ? Number(holeSeg) : holeSeg,
@@ -1057,11 +1084,11 @@ export default function GolfLeagueApp() {
     });
     allScoresCacheRef.current = byPlayer;
     return byPlayer;
-  }, [loadHistoricalRounds, fetchSeasonScores]);
+  }, [loadHistoricalRounds, fetchSeasonScores, season]);
 
-  const saveCtp = useCallback(async (data) => await db.upsert("league_ctp", { ...data, league_id: LEAGUE_ID, season: CURRENT_SEASON }), []);
+  const saveCtp = useCallback(async (data) => await db.upsert("league_ctp", { ...data, league_id: LEAGUE_ID, season }), [season]);
 
-  const saveMatchResult = useCallback(async (data) => await reported("Scorecard", db.upsert("league_match_results", { ...data, league_id: LEAGUE_ID, season: CURRENT_SEASON })), [reported]);
+  const saveMatchResult = useCallback(async (data) => await reported("Scorecard", db.upsert("league_match_results", { ...data, league_id: LEAGUE_ID, season })), [reported, season]);
   const deleteMatchResult = useCallback(async (id) => await reported("Scorecard change", db.deleteDoc("league_match_results", id)), [reported]);
   const saveGroupResult = useCallback(async (data) => await reported("Scorecard", db.upsert("league_group_results", { ...data, league_id: LEAGUE_ID })), [reported]);
   const deleteGroupResult = useCallback(async (id) => await reported("Scorecard change", db.deleteDoc("league_group_results", id)), [reported]);
@@ -1118,11 +1145,12 @@ export default function GolfLeagueApp() {
   }, []);
 
   const resetSeasonData = useCallback(async () => {
-    const seasonFilter = [...LF, { field: "season", op: "==", value: CURRENT_SEASON }];
+    const seasonFilter = [...LF, { field: "season", op: "==", value: season }];
     await db.batchDelete("league_hole_scores", seasonFilter);
     await db.batchDelete("league_match_results", LF);
     await db.batchDelete("league_group_results", LF);
     await db.batchDelete("league_ctp", LF);
+    await db.batchDelete("league_attendance", LF);
     // Fun rounds are season data too — a reset that left last season's
     // casual tee times on the FUN tab would be its own kind of confusing.
     // Filtered by season so a multi-season deployment doesn't lose history.
@@ -1145,14 +1173,21 @@ export default function GolfLeagueApp() {
     setSchedule([]);
     // Current-season docs were just batch-deleted, so the season cache is
     // wholesale stale — drop it (next fetch sees the empty collection).
-    // Historical rounds (seasons < CURRENT_SEASON) are untouched by the
+    // Historical rounds (seasons before this one) are untouched by the
     // season-filtered delete, so the localStorage tier stays valid.
     seasonScoresCacheRef.current = null;
     allScoresCacheRef.current = null;
-  }, [schedule, leagueConfig]);
+  }, [schedule, leagueConfig, season]);
+
+  const beginNewSeason = useCallback(async () => {
+    // Offline, the reads below would come from cache and archive only part of
+    // the season.
+    if (navigator.onLine === false) throw new Error("You're offline. Connect and try again.");
+    return startNewSeason({ db, filters: LF, leagueId: LEAGUE_ID, season, config: leagueConfig });
+  }, [season, leagueConfig]);
 
   const clearWeekData = useCallback(async (weekNum) => {
-    const weekFilter = [...LF, { field: "season", op: "==", value: CURRENT_SEASON }, { field: "week", op: "==", value: weekNum }];
+    const weekFilter = [...LF, { field: "season", op: "==", value: season }, { field: "week", op: "==", value: weekNum }];
     const mrFilter = [...LF, { field: "week", op: "==", value: weekNum }];
     const ctpFilter = [...LF, { field: "week", op: "==", value: weekNum }];
     await db.batchDelete("league_hole_scores", weekFilter);
@@ -1175,7 +1210,7 @@ export default function GolfLeagueApp() {
       }
     }
     allScoresCacheRef.current = null;
-  }, []);
+  }, [season]);
 
   // ── Auto-seed wrapper ──
   // The 200-line implementation lives in lib/scheduleAutoSeed. This wrapper
@@ -1221,17 +1256,17 @@ export default function GolfLeagueApp() {
     // Import is the ONE path that can rewrite history, so it must bust
     // every cache tier: the persisted historical-rounds aggregate (ref +
     // localStorage), the current-season cache (import rows could target
-    // CURRENT_SEASON), and the derived handicap rollup. Next fetch on
+    // the current season), and the derived handicap rollup. Next fetch on
     // this device re-runs the one-time bootstrap read; other devices
     // re-bootstrap only if the commissioner tells them to clear data —
     // acceptable, since import is a rare pre-season admin action.
     historicalRoundsRef.current = null;
-    try { localStorage.removeItem(HIST_CACHE_KEY); } catch {}
+    try { localStorage.removeItem(histCacheKey(season)); } catch {}
     seasonScoresCacheRef.current = null;
     allScoresCacheRef.current = null;
 
     return { imported, skipped };
-  }, [players]);
+  }, [players, season]);
 
   // Recalculate all player handicaps from historical scores. Called by Admin
   // on demand AND implicitly on finalize-week. Returns the count updated, and
@@ -1410,48 +1445,38 @@ export default function GolfLeagueApp() {
     return await db.upsert("league_attendance", {
       id: docId,
       league_id: LEAGUE_ID,
-      season: CURRENT_SEASON,
+      season,
       week,
       playerId,
       status,
       markedAt: Date.now(),
       markedBy: effectiveUser?.playerId || null,
     });
-  }, [effectiveUser?.playerId]);
+  }, [effectiveUser?.playerId, season]);
 
   // ── Pending-attestation count (drives app + home-screen badges) ────
-  // Count of matches where the current user owes an attestation. Source
-  // of truth for the home-screen app badge AND the in-app badge on the
-  // Scoring tab. A match contributes to the count if ALL of:
-  //   - User is in the match (one of the 4 player slots)
-  //   - User is NOT the signer (signers don't attest their own scorecard)
-  //   - User has not already attested (not in attestedBy array)
-  //   - User is not marked absent that week (absent players auto-substitute,
-  //     no attestation needed from them)
-  //   - Match is not already fully attested (attested !== true)
-  // Memoized on the source data so it only recomputes when those change.
+  // Count of matches where the current user can attest and nobody has yet
+  // (one golfer from the other team is enough — see lib/attest). Source of
+  // truth for the home-screen app badge AND the in-app badge on the Scoring
+  // tab. Memoized on the source data so it only recomputes when those change.
   const pendingAttestCount = useMemo(() => {
     const myPid = effectiveUser?.playerId;
     if (!myPid || !matchResults?.length) return 0;
     return matchResults.filter(r => {
       if (r.attested === true) return false;
-      if (r.signedByPlayerId === myPid) return false;
-      if ((r.attestedBy || []).includes(myPid)) return false;
       const t1 = teams.find(t => t.id === r.team1Id);
       const t2 = teams.find(t => t.id === r.team2Id);
-      const allPids = [t1?.player1, t1?.player2, t2?.player1, t2?.player2].filter(Boolean);
-      if (!allPids.includes(myPid)) return false;
-      const myAttn = attendance?.[`w${r.week}_p${myPid}`]?.status;
-      if (myAttn === "absent") return false;
-      // Also honor the score-side absence flag (_habsent=1). A player can be
-      // marked absent directly on the scorecard (the "ABSENT" button), which
-      // sets _habsent without writing an attendance status. isPlayerAbsent()
-      // and match calc key off _habsent everywhere else, so the attest count
-      // must too — otherwise an absent player (whose present teammate plays
-      // both positions) is wrongly asked to attest a match they sat out,
-      // firing a badge that can never be cleared.
-      if (holeScores?.[`w${r.week}_p${myPid}_habsent`] === 1) return false;
-      return true;
+      // Absence is recorded two ways: the attendance status, and the score-side
+      // _habsent flag set by the scorecard's ABSENT button. Honor both, or an
+      // absent player gets a badge that can never be cleared.
+      const isAbsent = (pid) => attendance?.[`w${r.week}_p${pid}`]?.status === "absent"
+        || holeScores?.[`w${r.week}_p${pid}_habsent`] === 1;
+      return attesterPids({
+        signerPid: r.signedByPlayerId,
+        team1Pids: [t1?.player1, t1?.player2].filter(Boolean),
+        team2Pids: [t2?.player1, t2?.player2].filter(Boolean),
+        isAbsent,
+      }).includes(myPid);
     }).length;
   }, [matchResults, teams, attendance, holeScores, effectiveUser?.playerId]);
 
@@ -1522,7 +1547,8 @@ export default function GolfLeagueApp() {
 
   if (authLoading) return <LoadingScreen />;
   if (!authUser) return <AuthScreen onGoogle={doGoogleSignIn} onApple={doAppleSignIn} appleEnabled={NATIVE_APPLE_ENABLED && Capacitor.isNativePlatform()} onEmail={doEmailSignIn} onPasswordReset={doPasswordReset} />;
-  if (!membersLoaded) return <LoadingScreen />;
+  // Waits for the config too: it says which season every score belongs to.
+  if (!membersLoaded || !configLoaded) return <LoadingScreen />;
   // A commissioner with no player profiles to link goes straight in, since
   // Admin is the only place to create them.
   if (!leagueUser || (!leagueUser.playerId && !(leagueUser.isCommissioner && activePlayers.length === 0))) return <JoinScreen authUser={authUser} members={members} players={activePlayers} saveMember={saveMember} doSignOut={doSignOut} leagueConfig={leagueConfig} />;
@@ -1532,6 +1558,7 @@ export default function GolfLeagueApp() {
     { id: "standings", label: "Standings", icon: "trophy" },
     { id: "scoring", label: "Scoring", icon: "flag" },
     { id: "schedule", label: "Schedule", icon: "calendar" },
+    { id: "stats", label: "Stats", icon: "barChart" },
   ];
 
   // ── "Turn on notifications" banner — show / enable / dismiss ─────────
@@ -1591,8 +1618,6 @@ export default function GolfLeagueApp() {
   // Sign Out, which was easy to miss-tap when reaching for Sign Out.
   const moreItems = [
     ...(isComm ? [{ id: "admin", label: "Admin", icon: "settings" }] : []),
-    { id: "stats", label: "Stats", icon: "barChart" },
-    { id: "ctp", label: "CTP", icon: "target" },
     { id: "notifications", label: "Notifications", icon: "bell" },
     { id: "signout", label: "Sign Out", icon: "key" },
     { id: "deleteaccount", label: "Delete Account", icon: "user" },
@@ -1610,6 +1635,13 @@ export default function GolfLeagueApp() {
     }
     return null;
   })() : null;
+
+  // Once the title match is finalized the champions take the banner spot.
+  const championId = seasonChampion(schedule, matchResults);
+  const championTeam = championId ? teams.find(t => t.id === championId) : null;
+  const champion = championTeam
+    ? [championTeam.player1, championTeam.player2].map(pid => players.find(p => p.id === pid)?.name).filter(Boolean).join(" & ") || championTeam.name
+    : null;
 
   // Current-week banner data. The lookup lives in lib/upcomingBanner.js so the
   // "team match OR individual group" rule is testable — an eliminated player
@@ -1761,7 +1793,14 @@ export default function GolfLeagueApp() {
               an unrelated task, and the "your next match" banner clutters the
               top of every page. Scoring already excludes itself because the
               live scoring view IS the next-match context. */}
-          {upcomingBanner && (tab === "standings" || tab === "schedule") && (() => {
+          {champion && (tab === "standings" || tab === "schedule") && (
+            <div style={{ background: K.gold + "14", border: `1.5px solid ${K.gold}`, borderRadius: 10, margin: "6px 14px", padding: "12px 16px", textAlign: "center" }}>
+              <span style={{ display: "inline-flex" }}>{I.trophy(28, K.gold)}</span>
+              <div style={{ fontSize: FS.sm, fontWeight: FW.bold, color: K.gold, letterSpacing: 1, textTransform: "uppercase", marginTop: 2 }}>{season} Champions</div>
+              <div style={{ fontSize: FS.lg, fontWeight: FW.heavy, color: K.t1 }}>{champion}</div>
+            </div>
+          )}
+          {upcomingBanner && !champion && (tab === "standings" || tab === "schedule") && (() => {
             return (
               <div style={{ background: K.card, border: `1.5px solid ${bannerGrn}`, borderRadius: 10, margin: "6px 14px", padding: "10px 16px", display: "flex", alignItems: "center" }}>
                 <div style={{ width: 80, flexShrink: 0, textAlign: "left", lineHeight: 1.3, padding: "6px 0" }}>
@@ -1797,14 +1836,23 @@ export default function GolfLeagueApp() {
           <div className="main-content fi" key={tab}>
           <ErrorBoundary>
           <Suspense fallback={TabFallback}>
-          {tab === "standings" && <StandingsView teams={teams} players={activePlayers} matchResults={matchResults} leagueConfig={leagueConfig} schedule={schedule} fetchSeasonScores={fetchSeasonScores} course={courseData} fetchWeekScores={fetchWeekScores} scoringRules={scoringRules} fetchAllScores={fetchAllScores} saveMatchResult={saveMatchResult} dataLoaded={dataLoaded} leagueUser={effectiveUser} isComm={isComm} funRounds={funRounds} saveFunRound={saveFunRound} deleteFunRound={deleteFunRound} funScores={funScores} saveFunScores={saveFunScores} appToast={appToast} setPopupOpen={setPopupOpen} season={CURRENT_SEASON} />}
-          {tab === "scoring" && <LiveScoringView courseLoading={!courseLoaded} groupResults={groupResults} saveGroupResult={saveGroupResult} deleteGroupResult={deleteGroupResult} fetchSeasonScores={fetchSeasonScores} fetchAllScores={fetchAllScores} leagueUser={effectiveUser} players={activePlayers} teams={teams} course={courseData} schedule={schedule} holeScores={holeScores} saveScore={saveScore} scoringRules={scoringRules} matchResults={matchResults} saveMatchResult={saveMatchResult} deleteMatchResult={deleteMatchResult} ctpData={ctpData} saveCtp={saveCtp} setLiveWeek={setLiveWeek} fetchWeekScores={fetchWeekScores} isComm={isComm} commMode={commMode} leagueConfig={leagueConfig} saveWeekSchedule={saveWeekSchedule} setWeekSchedule={setWeekSchedule} deleteWeekSchedule={deleteWeekSchedule} applyScheduleOps={applyScheduleOps} openAllMatches={openAllMatches} onAllMatchesOpened={() => setOpenAllMatches(false)} openFinalize={openFinalize} onFinalizeOpened={() => setOpenFinalize(false)} forceWeek={forceWeek} onForceWeekUsed={() => setForceWeek(null)} setPopupOpen={setPopupOpen} recalcHandicaps={recalcHandicaps} clearWeekData={clearWeekData} autoSeedIfReady={autoSeedIfReady} attendance={attendance} saveAttendance={saveAttendance} funRounds={funRounds} saveFunRound={saveFunRound} deleteFunRound={deleteFunRound} funScores={funScores} saveFunScores={saveFunScores} season={CURRENT_SEASON} appToast={appToast} />}
-          {tab === "schedule" && <ScheduleView groupResults={groupResults} schedule={schedule} teams={teams} players={activePlayers} matchResults={matchResults} leagueUser={effectiveUser} leagueConfig={leagueConfig} course={courseData} fetchWeekScores={fetchWeekScores} fetchAllScores={fetchAllScores} scoringRules={scoringRules} isComm={isComm} saveScore={saveScore} saveMatchResult={saveMatchResult} setPopupOpen={setPopupOpen} appToast={appToast} dataLoaded={dataLoaded} attendance={attendance} saveAttendance={saveAttendance} funRounds={funRounds} saveFunRound={saveFunRound} deleteFunRound={deleteFunRound} funScores={funScores} saveFunScores={saveFunScores} season={CURRENT_SEASON} />}
-          {tab === "players" && <PlayersView players={activePlayers} course={courseData} schedule={schedule} scoringRules={scoringRules} fetchAllScores={fetchAllScores} members={members} dataLoaded={dataLoaded} />}
+          {tab === "standings" && <StandingsView teams={teams} players={activePlayers} matchResults={matchResults} leagueConfig={leagueConfig} schedule={schedule} fetchSeasonScores={fetchSeasonScores} course={courseData} fetchWeekScores={fetchWeekScores} scoringRules={scoringRules} fetchAllScores={fetchAllScores} saveMatchResult={saveMatchResult} dataLoaded={dataLoaded} leagueUser={effectiveUser} isComm={isComm} funRounds={funRounds} saveFunRound={saveFunRound} deleteFunRound={deleteFunRound} funScores={funScores} saveFunScores={saveFunScores} appToast={appToast} setPopupOpen={setPopupOpen} season={season} />}
+          {tab === "scoring" && <LiveScoringView courseLoading={!courseLoaded} groupResults={groupResults} saveGroupResult={saveGroupResult} deleteGroupResult={deleteGroupResult} fetchSeasonScores={fetchSeasonScores} fetchAllScores={fetchAllScores} leagueUser={effectiveUser} players={activePlayers} teams={teams} course={courseData} schedule={schedule} holeScores={holeScores} saveScore={saveScore} scoringRules={scoringRules} matchResults={matchResults} saveMatchResult={saveMatchResult} deleteMatchResult={deleteMatchResult} ctpData={ctpData} saveCtp={saveCtp} setLiveWeek={setLiveWeek} fetchWeekScores={fetchWeekScores} isComm={isComm} commMode={commMode} leagueConfig={leagueConfig} saveWeekSchedule={saveWeekSchedule} setWeekSchedule={setWeekSchedule} deleteWeekSchedule={deleteWeekSchedule} applyScheduleOps={applyScheduleOps} openAllMatches={openAllMatches} onAllMatchesOpened={() => setOpenAllMatches(false)} openFinalize={openFinalize} onFinalizeOpened={() => setOpenFinalize(false)} forceWeek={forceWeek} onForceWeekUsed={() => setForceWeek(null)} setPopupOpen={setPopupOpen} recalcHandicaps={recalcHandicaps} clearWeekData={clearWeekData} autoSeedIfReady={autoSeedIfReady} attendance={attendance} saveAttendance={saveAttendance} funRounds={funRounds} saveFunRound={saveFunRound} deleteFunRound={deleteFunRound} funScores={funScores} saveFunScores={saveFunScores} season={season} appToast={appToast} />}
+          {tab === "schedule" && <ScheduleView groupResults={groupResults} schedule={schedule} teams={teams} players={activePlayers} matchResults={matchResults} leagueUser={effectiveUser} leagueConfig={leagueConfig} course={courseData} fetchWeekScores={fetchWeekScores} fetchAllScores={fetchAllScores} scoringRules={scoringRules} isComm={isComm} saveScore={saveScore} saveMatchResult={saveMatchResult} setPopupOpen={setPopupOpen} appToast={appToast} dataLoaded={dataLoaded} attendance={attendance} saveAttendance={saveAttendance} funRounds={funRounds} saveFunRound={saveFunRound} deleteFunRound={deleteFunRound} funScores={funScores} saveFunScores={saveFunScores} season={season} />}
+          {tab === "players" && <PlayersView leagueConfig={leagueConfig} players={activePlayers} course={courseData} schedule={schedule} scoringRules={scoringRules} fetchAllScores={fetchAllScores} members={members} dataLoaded={dataLoaded} />}
+          {(tab === "stats" || tab === "ctp") && (
+            <div style={{ display: "flex", justifyContent: "center", marginBottom: 10 }}>
+              <div style={{ display: "flex", background: K.inp, borderRadius: 20, border: `1px solid ${K.bdr}`, padding: 3 }}>
+                {[{ id: "stats", label: "Leaderboards" }, { id: "ctp", label: "Closest to Pin" }].map(opt => (
+                  <button key={opt.id} onClick={() => setTab(opt.id)} style={{ padding: "6px 14px", borderRadius: 17, border: "none", cursor: tab === opt.id ? "default" : "pointer", fontSize: FS.sm, fontWeight: FW.bold, background: tab === opt.id ? K.acc : "transparent", color: tab === opt.id ? K.bg : K.t3 }}>{opt.label}</button>
+                ))}
+              </div>
+            </div>
+          )}
           {tab === "stats" && <StatsView courseLoading={!courseLoaded} leagueUser={effectiveUser} players={activePlayers} course={courseData} schedule={schedule} scoringRules={scoringRules} fetchSeasonScores={fetchSeasonScores} fetchAllScores={fetchAllScores} leagueConfig={leagueConfig} teams={teams} matchResults={matchResults} />}
           {tab === "ctp" && <CTPView ctpData={ctpData} players={activePlayers} isComm={isComm} saveCtp={saveCtp} />}
           {tab === "notifications" && <NotificationsSettings leagueUser={effectiveUser} appToast={appToast} />}
-          {tab === "admin" && isComm && <AdminView groupResults={groupResults} players={players} savePlayer={savePlayer} deletePlayer={deletePlayer} teams={teams} saveTeam={saveTeam} deleteTeam={deleteTeam} schedule={schedule} saveWeekSchedule={saveWeekSchedule} setWeekSchedule={setWeekSchedule} deleteWeekSchedule={deleteWeekSchedule} applyScheduleOps={applyScheduleOps} course={courseData} saveCourseData={saveCourseData} scoringRules={scoringRules} saveScoringRules={saveScoringRules} leagueConfig={leagueConfig} saveLeagueConfig={saveLeagueConfig} members={members} saveMember={saveMember} deleteMember={deleteMember} authUser={authUser} matchResults={matchResults} saveMatchResult={saveMatchResult} resetSeasonData={resetSeasonData} importHistoricalScores={importHistoricalScores} recalcHandicaps={recalcHandicaps} autoSeedIfReady={autoSeedIfReady} clearWeekData={clearWeekData} fetchSeasonScores={fetchSeasonScores} fetchAllScores={fetchAllScores} />}
+          {tab === "admin" && isComm && <AdminView groupResults={groupResults} players={players} savePlayer={savePlayer} deletePlayer={deletePlayer} teams={teams} saveTeam={saveTeam} deleteTeam={deleteTeam} schedule={schedule} saveWeekSchedule={saveWeekSchedule} setWeekSchedule={setWeekSchedule} deleteWeekSchedule={deleteWeekSchedule} applyScheduleOps={applyScheduleOps} course={courseData} saveCourseData={saveCourseData} scoringRules={scoringRules} saveScoringRules={saveScoringRules} leagueConfig={leagueConfig} saveLeagueConfig={saveLeagueConfig} members={members} saveMember={saveMember} deleteMember={deleteMember} authUser={authUser} matchResults={matchResults} saveMatchResult={saveMatchResult} resetSeasonData={resetSeasonData} startNewSeason={beginNewSeason} season={season} seasonComplete={isSeasonComplete(schedule)} importHistoricalScores={importHistoricalScores} recalcHandicaps={recalcHandicaps} autoSeedIfReady={autoSeedIfReady} clearWeekData={clearWeekData} fetchSeasonScores={fetchSeasonScores} fetchAllScores={fetchAllScores} />}
           </Suspense>
           </ErrorBoundary>
           {commMode && <div style={{ height: 44 }} />}
@@ -1905,29 +1953,32 @@ export default function GolfLeagueApp() {
       )}
 
       {commMode && (
-        <button onClick={() => setShowPlayerPicker(true)} style={{ width: "100%", maxWidth: 900, margin: "0 auto", background: K.act, padding: "8px 14px", display: "flex", justifyContent: "center", alignItems: "center", gap: 8, flexShrink: 0, cursor: "pointer", border: "none", zIndex: 200 }}>
-          <span style={{ fontSize: FS.sm, color: K.bg, fontWeight: FW.heavy, letterSpacing: .5 }}>
-            {impersonating ? `Logged in as ${impersonating.name}` : "Login as"}
-          </span>
-          <span style={{ fontSize: FS.xs, color: K.bg + "90" }}>▾</span>
+        // Two sibling buttons: a button inside a button is invalid HTML.
+        <div style={{ width: "100%", maxWidth: 900, margin: "0 auto", background: K.act, display: "flex", justifyContent: "center", alignItems: "center", gap: 8, flexShrink: 0, zIndex: 200 }}>
+          <button onClick={() => setShowPlayerPicker(true)} style={{ display: "flex", alignItems: "center", gap: 8, background: "none", border: "none", cursor: "pointer", padding: "8px 14px" }}>
+            <span style={{ fontSize: FS.sm, color: K.bg, fontWeight: FW.heavy, letterSpacing: .5 }}>
+              {impersonating ? `Logged in as ${impersonating.name}` : "Login as"}
+            </span>
+            <span style={{ fontSize: FS.xs, color: K.bg + "90" }}>▾</span>
+          </button>
           {impersonating && (
-            <button onClick={(e) => { e.stopPropagation(); setImpersonating(null); }} style={{ background: K.bg + "25", border: "none", borderRadius: 4, color: K.bg, fontSize: FS.xs, padding: "3px 8px", cursor: "pointer", fontWeight: FW.bold }}>Exit</button>
+            <button onClick={() => setImpersonating(null)} style={{ background: K.bg + "25", border: "none", borderRadius: 4, color: K.bg, fontSize: FS.xs, padding: "3px 8px", cursor: "pointer", fontWeight: FW.bold }}>Exit</button>
           )}
-        </button>
+        </div>
       )}
 
       <div className="bottom-nav" style={{ margin: "0 auto" }}>
         {tabs.map(t => {
-          const active = tab === t.id;
+          const active = tab === t.id || (t.id === "stats" && tab === "ctp");
           // Show red badge with count on the Scoring tab when the user
           // has pending attestations. Positioned absolutely over the icon
           // top-right corner so it doesn't widen the nav button.
           const showBadge = t.id === "scoring" && pendingAttestCount > 0;
           const badgeLabel = pendingAttestCount > 9 ? "9+" : String(pendingAttestCount);
           return (
-            <button key={t.id} onClick={() => { setTab(t.id); setShowMore(false); }} style={{ flex: 1, background: active ? K.acc + "10" : "none", border: "none", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: 2, opacity: active ? 1 : .4, transition: "all .2s", padding: "4px 0", borderRadius: 8 }}>
+            <button key={t.id} onClick={() => { setTab(t.id); setShowMore(false); }} style={{ flex: 1, background: active ? K.acc + "10" : "none", border: "none", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: 2, transition: "all .2s", padding: "4px 0", borderRadius: 8 }}>
               <span style={{ display: "flex", position: "relative" }}>
-                {I[t.icon](18, active ? K.acc : K.t2)}
+                {I[t.icon](18, active ? K.acc : K.t3)}
                 {showBadge && (
                   <span style={{
                     position: "absolute", top: -4, right: -8,
@@ -1940,14 +1991,14 @@ export default function GolfLeagueApp() {
                   }}>{badgeLabel}</span>
                 )}
               </span>
-              <span style={{ fontSize: FS.micro, fontWeight: active ? FW.semibold : FW.regular, color: active ? K.acc : K.t2 }}>{t.label}</span>
+              <span style={{ fontSize: FS.micro, fontWeight: active ? FW.semibold : FW.regular, color: active ? K.acc : K.t3 }}>{t.label}</span>
             </button>
           );
         })}
         <div style={{ flex: 1, position: "relative", display: "flex", justifyContent: "center" }}>
-          <button aria-label="More" aria-expanded={showMore} onClick={() => setShowMore(!showMore)} style={{ width: "100%", background: showMore || moreItems.some(m => m.id === tab) ? K.acc + "10" : "none", border: "none", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: 2, opacity: showMore || moreItems.some(m => m.id === tab) ? 1 : .4, transition: "all .2s", padding: "4px 0", borderRadius: 8 }}>
-            <span style={{ display: "flex" }}>{I.ellipsis(18, showMore || moreItems.some(m => m.id === tab) ? K.acc : K.t2)}</span>
-            <span style={{ fontSize: FS.micro, fontWeight: showMore || moreItems.some(m => m.id === tab) ? FW.semibold : FW.regular, color: showMore || moreItems.some(m => m.id === tab) ? K.acc : K.t2 }}>More</span>
+          <button aria-label="More" aria-expanded={showMore} onClick={() => setShowMore(!showMore)} style={{ width: "100%", background: showMore || moreItems.some(m => m.id === tab) ? K.acc + "10" : "none", border: "none", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: 2, transition: "all .2s", padding: "4px 0", borderRadius: 8 }}>
+            <span style={{ display: "flex" }}>{I.ellipsis(18, showMore || moreItems.some(m => m.id === tab) ? K.acc : K.t3)}</span>
+            <span style={{ fontSize: FS.micro, fontWeight: showMore || moreItems.some(m => m.id === tab) ? FW.semibold : FW.regular, color: showMore || moreItems.some(m => m.id === tab) ? K.acc : K.t3 }}>More</span>
           </button>
           {showMore && (
             <div style={{ position: "fixed", bottom: `calc(42px + env(safe-area-inset-bottom, 0px))`, right: 14, background: K.card, border: `1px solid ${K.bdr}`, borderRadius: 12, padding: "6px 0", zIndex: 300, minWidth: 180, boxShadow: "0 -4px 20px rgba(0,0,0,.4)" }}>

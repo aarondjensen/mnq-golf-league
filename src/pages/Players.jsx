@@ -127,7 +127,7 @@ function HcpTrendChart({ playerScores, recentN, bestN, par, currentHcp }) {
   );
 }
 
-export default function PlayersView({ players, course, schedule, scoringRules, fetchAllScores, members, dataLoaded }) {
+export default function PlayersView({ players, course, schedule, scoringRules, fetchAllScores, members, dataLoaded, leagueConfig }) {
   const recentN = scoringRules.hcpRecentCount ?? 8;
   const bestN = scoringRules.hcpBestCount ?? 6;
   // ── Background-loaded detail data ──
@@ -157,7 +157,8 @@ export default function PlayersView({ players, course, schedule, scoringRules, f
 
   const commPlayerIds = (members || []).filter(m => m.isCommissioner).map(m => m.playerId);
 
-  const seasonStarts = { 2023: "2023-04-25", 2024: "2024-04-23", 2025: "2025-04-22", 2026: "2026-04-21" };
+  // Seasons closed with "Start new season" record their own first week.
+  const seasonStarts = { 2023: "2023-04-25", 2024: "2024-04-23", 2025: "2025-04-22", 2026: "2026-04-21", ...leagueConfig?.seasonStarts };
   const getRoundDate = (season, week) => {
     const start = seasonStarts[season];
     if (!start) return `${season}`;
@@ -176,7 +177,7 @@ export default function PlayersView({ players, course, schedule, scoringRules, f
 
   const playerStats = useMemo(() => {
     const par = course ? (course.frontPars || []).reduce((a, b) => a + b, 0) : 36;
-    const currentSeason = new Date().getFullYear();
+    const currentSeason = leagueConfig?.year || new Date().getFullYear();
     return players.map(p => {
       // Detail-only fields — empty/null until allScores arrives in
       // background. The basic list fields below (idx, name, etc.) work
@@ -231,7 +232,7 @@ export default function PlayersView({ players, course, schedule, scoringRules, f
 
       return { ...p, totalRounds, recentRounds, droppedRounds, best, idx, hcpChange };
     }).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
-  }, [players, allScores, course, recentN, bestN]);
+  }, [players, allScores, course, recentN, bestN, leagueConfig?.year]);
 
   // Cold-start skeleton — `dataLoaded.players` flips true once App.jsx
   // receives the first onSnapshot for league_players, even if it returns
@@ -377,12 +378,14 @@ export default function PlayersView({ players, course, schedule, scoringRules, f
                   // display "Back 9" consistently with the live schedule.
                   // Same convention enforced in App.jsx's auto-seed flow and
                   // in Schedule.jsx's tee-time labels — keep these in sync.
-                  const currentSeason = new Date().getFullYear();
+                  const currentSeason = leagueConfig?.year || new Date().getFullYear();
                   const getRoundSide = (season, week) => {
                     if (season === currentSeason && schedule) {
                       const wk = schedule.find(s => s.week === week);
                       if (wk?.side) return wk.side;
                     }
+                    const closed = leagueConfig?.seasonSides?.[season]?.[week];
+                    if (closed) return closed;
                     if (week === 1) return 'back';
                     return getWeekSide(week);
                   };

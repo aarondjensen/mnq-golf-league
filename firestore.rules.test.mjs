@@ -261,6 +261,12 @@ await check("fun-round scorecards are a plain member write", async () => {
   await assertSucceeds(deleteDoc(doc(frankDb(), "league_fun_scores/fr1_p1")));
 });
 
+await check("only the commissioner writes the season archive", async () => {
+  await assertFails(setDoc(doc(frankDb(), "league_season_archive/2026__x"), { season: 2026 }));
+  await assertSucceeds(setDoc(doc(carolDb(), "league_season_archive/2026__x"), { season: 2026 }));
+  await assertSucceeds(getDoc(doc(frankDb(), "league_season_archive/2026__x")));
+});
+
 // ── The default deny ───────────────────────────────────────────────
 // Stated explicitly at the bottom of the rules file; asserted here so that a
 // collection added to the app without a matching rule fails loudly in a test

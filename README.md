@@ -24,18 +24,18 @@ Work that depends on a changed rule or function does nothing until its step runs
 
 ## Season rollover
 
-The season is not read from config, so a new year is a code change, done together:
+Admin → League → **Start New Season**. It archives the schedule, results, CTPs,
+attendance, teams, players and config into `league_season_archive`, clears the
+per-week collections, moves `season` in the config forward, and keeps players,
+teams, course, settings, members and hole scores (the handicap history).
 
-1. `CURRENT_SEASON` and `LEAGUE_ID` in `src/firebase.js`.
-2. `"league_2026_"` in `firestore.rules` (member doc ids) and `LEAGUE_ID` in `functions/index.js`.
-3. Create the commissioner's member doc for the new `LEAGUE_ID` in the Firebase console
-   (rules cannot bootstrap the first commissioner), and have players re-join.
-4. Deploy in the order above, **app first**; between steps 1 and 2 the old rules still
-   match the old ids, so do not leave them half-applied during play.
-5. Add the new season's start date to `seasonStarts` in `src/pages/Players.jsx`.
+Before the first time: deploy the rules (`npm run rules`), or the archive write
+is refused and nothing happens. Everyone needs a build that reads `config.season`
+first, including the installed iOS and Android apps, which bundle their own copy;
+an older one keeps writing scores into the closed season.
 
-Keeping `LEAGUE_ID` the same across years (and relying on the `season` field) would
-remove steps 2–3 entirely; that is a data-model decision, not a find-and-replace.
+`LEAGUE_ID` never changes. `CURRENT_SEASON` in `src/firebase.js` is only the
+fallback for a config that has never been rolled over.
 
 ## Icons
 

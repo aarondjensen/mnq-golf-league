@@ -319,7 +319,7 @@ export default function AdminView(props) {
   if (sec === "schedule") return <AdminSchedule groupResults={groupResults} schedule={schedule} saveWeekSchedule={saveWeekSchedule} setWeekSchedule={setWeekSchedule} deleteWeekSchedule={deleteWeekSchedule} applyScheduleOps={props.applyScheduleOps} teams={teams} players={players} course={course} scoringRules={scoringRules} leagueConfig={leagueConfig} saveLeagueConfig={saveLeagueConfig} matchResults={props.matchResults} autoSeedIfReady={props.autoSeedIfReady} clearWeekData={clearWeekData} fetchSeasonScores={fetchSeasonScores} fetchAllScores={fetchAllScores} onBack={() => setSec(null)} />;
   if (sec === "scoring") return <AdminScoring scoring={scoringRules} saveScoringRules={saveScoringRules} leagueConfig={leagueConfig} saveLeagueConfig={saveLeagueConfig} onBack={() => setSec(null)} />;
   if (sec === "members") return <AdminMembers members={members} saveMember={saveMember} deleteMember={deleteMember} players={players} onBack={() => setSec(null)} />;
-  if (sec === "config") return <AdminConfig config={leagueConfig} saveLeagueConfig={saveLeagueConfig} resetSeasonData={props.resetSeasonData} importHistoricalScores={props.importHistoricalScores} recalcHandicaps={props.recalcHandicaps} matchResults={matchResults} saveMatchResult={saveMatchResult} schedule={schedule} teams={teams} scoringRules={scoringRules} saveScoringRules={saveScoringRules} onBack={() => setSec(null)} />;
+  if (sec === "config") return <AdminConfig config={leagueConfig} saveLeagueConfig={saveLeagueConfig} resetSeasonData={props.resetSeasonData} startNewSeason={props.startNewSeason} season={props.season} seasonComplete={props.seasonComplete} importHistoricalScores={props.importHistoricalScores} recalcHandicaps={props.recalcHandicaps} matchResults={matchResults} saveMatchResult={saveMatchResult} schedule={schedule} teams={teams} scoringRules={scoringRules} saveScoringRules={saveScoringRules} onBack={() => setSec(null)} />;
   // Push notifications admin — separate file so the giant Admin.jsx
   // doesn't grow further. Inherits commish gating from Admin itself.
   if (sec === "pushstatus") return (
@@ -4572,7 +4572,7 @@ function AdminMembers({ members, saveMember, deleteMember, players, onBack }) {
 }
 
 
-function AdminConfig({ config, saveLeagueConfig, resetSeasonData, recalcHandicaps, matchResults, saveMatchResult, teams, scoringRules, saveScoringRules, onBack }) {
+function AdminConfig({ config, saveLeagueConfig, resetSeasonData, startNewSeason, season, seasonComplete, recalcHandicaps, matchResults, saveMatchResult, teams, scoringRules, saveScoringRules, onBack }) {
   // Two forms in one screen — the league config and the handicap rules — each on
   // useDirtyForm, which owns the "sync from Firestore unless the user is
   // mid-edit" behaviour this component used to spell out by hand. `dirty` is
@@ -4639,6 +4639,31 @@ function AdminConfig({ config, saveLeagueConfig, resetSeasonData, recalcHandicap
     setResetting(false);
   };
 
+  const [rolling, setRolling] = useState(false);
+  const [rollResult, setRollResult] = useState(null);
+  const handleNewSeason = async () => {
+    // Saving an edit afterwards would write the old season back over the new one.
+    if (dirty) {
+      setRollResult({ error: "Save your changes above first." });
+      return;
+    }
+    if (!(await confirm({
+      title: `Close ${season} and start ${season + 1}?`,
+      message: `${seasonComplete ? "" : `The ${season} season isn't finished. `}Players, teams, course, settings and scoring history stay. The ${season} schedule, match results, CTPs and attendance are archived and cleared. Make sure everyone has the latest version of the app first.`,
+      confirmLabel: `Start ${season + 1}`,
+      destructive: true,
+    }))) return;
+    setRolling(true);
+    setRollResult(null);
+    try {
+      const next = await startNewSeason();
+      setRollResult({ season: next.season });
+    } catch (e) {
+      setRollResult({ error: e.message });
+    }
+    setRolling(false);
+  };
+
   const handleAttestAll = async () => {
     const unattested = (matchResults || []).filter(r => r.attested !== true);
     if (unattested.length === 0) {
@@ -4691,7 +4716,7 @@ function AdminConfig({ config, saveLeagueConfig, resetSeasonData, recalcHandicap
       <SubLabel>League Basics</SubLabel>
       <Card style={{ padding: 14, marginBottom: 16 }}>
         <div style={{ marginBottom: 10 }}><div style={{ fontSize: FS.xs, color: K.t3, marginBottom: 4 }}>League Name</div><input value={lc.name} onChange={e => { setLc({ ...lc, name: e.target.value }); }} style={{ width: "100%", padding: 10, borderRadius: 8, background: K.inp, border: `1px solid ${K.bdr}`, color: K.t1, fontSize: FS.base }} /></div>
-        <div style={{ marginBottom: 10 }}><div style={{ fontSize: FS.xs, color: K.t3, marginBottom: 4 }}>Season Year</div><input value={lc.year} onChange={e => { setLc({ ...lc, year: parseInt(e.target.value) || 2026 }); }} type="number" inputMode="numeric" style={{ width: "100%", padding: 10, borderRadius: 8, background: K.inp, border: `1px solid ${K.bdr}`, color: K.t1, fontSize: FS.base }} /></div>
+        <div style={{ marginBottom: 10 }}><div style={{ fontSize: FS.xs, color: K.t3, marginBottom: 4 }}>Season</div><div style={{ fontSize: FS.base, fontWeight: FW.bold, color: K.t1 }}>{season}</div><div style={{ fontSize: FS.xs, color: K.t3, marginTop: 4 }}>Changes with "Start new season" below.</div></div>
         <div><div style={{ fontSize: FS.xs, color: K.t3, marginBottom: 4 }}>Invite Code</div><input value={lc.inviteCode || ""} onChange={e => { setLc({ ...lc, inviteCode: e.target.value.toUpperCase() }); }} placeholder="e.g. MNQ2026" style={{ width: "100%", padding: 10, borderRadius: 8, background: K.inp, border: `1px solid ${K.bdr}`, color: K.t1, fontSize: FS.base, letterSpacing: 2, textTransform: "uppercase" }} /><div style={{ fontSize: FS.xs, color: K.t3, marginTop: 4 }}>New members must enter this code to join. Leave blank to allow anyone.</div></div>
       </Card>
 
@@ -4746,6 +4771,28 @@ function AdminConfig({ config, saveLeagueConfig, resetSeasonData, recalcHandicap
             </Card>
           )}
         </>
+      )}
+
+      {startNewSeason && (
+        <div style={{ marginTop: 16 }}>
+          <SubLabel>Next Season</SubLabel>
+          <Card style={{ padding: 14 }}>
+            <div style={{ fontSize: FS.sm, color: K.t2, marginBottom: 10, lineHeight: 1.5 }}>
+              {rollResult?.season ? `${rollResult.season - 1} is closed.` : `Close ${season} and start ${season + 1}. Players, teams, course, settings and scoring history stay. Schedule and results are archived and cleared.`}
+            </div>
+            {/* Gone once it has worked, so a second tap can't chase the first. */}
+            {!rollResult?.season && <button onClick={handleNewSeason} disabled={rolling} style={{ width: "100%", padding: 12, borderRadius: 8, background: K.act + "15", border: `1.5px solid ${K.act}60`, color: K.t1, fontSize: FS.sm, fontWeight: FW.bold, cursor: rolling ? "default" : "pointer", opacity: rolling ? 0.6 : 1 }}>
+              {rolling ? "Working..." : "Start New Season"}
+            </button>}
+            {rollResult && (
+              <div role="status" style={{ fontSize: FS.sm, marginTop: 8, textAlign: "center", fontWeight: FW.semibold, color: rollResult.error ? K.red : K.grn }}>
+                {rollResult.error
+                  ? `Not started. ${rollResult.error} Nothing is lost; you can try again.`
+                  : `${rollResult.season} is open. Generate its schedule in Admin → Schedule.`}
+              </div>
+            )}
+          </Card>
+        </div>
       )}
 
       {/* ── Danger Zone — destructive only ── */}

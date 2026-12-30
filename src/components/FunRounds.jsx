@@ -121,6 +121,10 @@ function FunRoundForm({ round, season, defaults, onSave, onCancel, saving }) {
     const candidate = {
       title: draft.title.trim(),
       date,
+      // The stored date has no year, so the year comes off the picker: a
+      // January tee time booked in December belongs to next year, not to the
+      // season being played.
+      season: parseInt(draft.dateIso, 10) || season,
       // Normalize before validating: "4:28pm" is a legitimate thing to
       // type and becomes "4:28 PM", while genuine junk becomes "" and
       // the validator below rejects it.

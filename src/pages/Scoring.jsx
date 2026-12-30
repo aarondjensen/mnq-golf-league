@@ -2,6 +2,7 @@ import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { K, LIST_GAP, FS, FW } from "../theme";
 import { BackBtn, Card, EmptyState, LoadingPanel } from "../components/ui";
 import { I } from "../components/icons";
+import { attesterPids, isAttestedBy } from "../lib/attest";
 import { resolveIndivRound, IND_WITHDRAW } from "../lib/individualRounds";
 import { getWeekSide } from "../lib/leagueConfig";
 import { formatTeeTime as fmtTeeTimeUtil, matchPids, isIndivGroupMatch, findGroupResult, weekFullyScored } from "../lib/matches";
@@ -705,17 +706,15 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
     }
   }, [isAlreadyFinalized, justSigned]);
   const signedByPlayerId = existingResult?.signedByPlayerId || null;
-  const isTheSigner = leagueUser.playerId === signedByPlayerId;
 
-  // Multi-player attestation: all non-signing PRESENT players must attest
+  // One golfer from the other team attests — see lib/attest.
   const attestedBy = existingResult?.attestedBy || [];
   const allMatchPids = [...t1Players, ...t2Players];
-  const nonSignerPids = allMatchPids.filter(pid => pid !== signedByPlayerId && !isPlayerAbsent(pid));
-  // If no present non-signers (all absent), the signer's signature is sufficient
-  const isFullyAttested = isAlreadyFinalized && (nonSignerPids.length === 0 || nonSignerPids.every(pid => attestedBy.includes(pid)));
+  const attesters = attesterPids({ signerPid: signedByPlayerId, team1Pids: t1Players, team2Pids: t2Players, isAbsent: isPlayerAbsent });
+  const isFullyAttested = isAlreadyFinalized && (existingResult.attested === true || isAttestedBy(attesters, attestedBy));
   const iHaveAttested = attestedBy.includes(leagueUser.playerId);
   const isInThisMatch = allMatchPids.includes(leagueUser.playerId) || isComm;
-  const needsAttestation = isAlreadyFinalized && !isFullyAttested && isInThisMatch && !isTheSigner && !iHaveAttested && !isPlayerAbsent(leagueUser.playerId);
+  const needsAttestation = isAlreadyFinalized && !isFullyAttested && !iHaveAttested && attesters.includes(leagueUser.playerId);
   // Score-entry lockdown rules:
   //   - Week locked (Finalize Week tapped) → no Live Scoring writes for ANYONE,
   //     including the commissioner. Locked weeks are historical records.
@@ -1271,9 +1270,8 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
             const t2Leading = matchIsTied ? false : isFinalOrSigned ? (resultLetterFor(res, dispT2?.id) === "W") : (dispCum < 0);
 
             const resAttestedBy = res?.attestedBy || [];
-            const resAllPids = [...mT1Pids, ...mT2Pids];
             const resAbsent = (pid) => holeScores[`w${week}_p${pid}_habsent`] === 1;
-            const resNonSigners = resAllPids.filter(pid => pid !== res?.signedByPlayerId && !resAbsent(pid));
+            const resAttesters = attesterPids({ signerPid: res?.signedByPlayerId, team1Pids: mT1Pids, team2Pids: mT2Pids, isAbsent: resAbsent });
 
             let centerText = "";
             let centerColor = K.t1;
@@ -1469,14 +1467,12 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
             const attestationFooter = (() => {
               const signer = playerMap[res?.signedByPlayerId];
               const hasSigner = !!signer;
+              // One attestation is enough, so the row shows who gave it, or
+              // a single empty slot while it is still owed.
+              const attestedPid = resAttestedBy.find(pid => resAttesters.includes(pid));
               const attesterList = hasSigner
-                ? resNonSigners
-                : (() => {
-                    const allPids = [...mT1Pids, ...mT2Pids].filter(pid =>
-                      holeScores[`w${week}_p${pid}_habsent`] !== 1
-                    );
-                    return allPids.slice(0, Math.max(0, allPids.length - 1));
-                  })();
+                ? (resAttesters.length ? [attestedPid || null] : [])
+                : [null];
               if (!hasSigner && attesterList.length === 0) return null;
 
               const initialsOf = (pid) => {
@@ -1523,8 +1519,8 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
                       {attesterList.map((pid, i) => (
                         <Badge
                           key={`att-${pid || i}`}
-                          pid={hasSigner ? pid : null}
-                          filled={hasSigner && resAttestedBy.includes(pid)}
+                          pid={pid}
+                          filled={!!pid}
                         />
                       ))}
                     </div>
@@ -2326,8 +2322,7 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
     // attested:true, which made the All Matches center strip show "FINAL"
     // while the attest row showed 0/3 — the two states disagreed.
     // (Mirrors handleAttestAllWeek's behavior — same invariant.)
-    const presentNonSigners = allP.filter(pid => pid !== leagueUser.playerId && !isPlayerAbsent(pid));
-    const autoAttest = presentNonSigners.length === 0;
+    const autoAttest = attesterPids({ signerPid: leagueUser.playerId, team1Pids: t1Players, team2Pids: t2Players, isAbsent: isPlayerAbsent }).length === 0;
     const allNonSigners = allP.filter(pid => pid !== leagueUser.playerId);
 
     return await saveMatchResult({
@@ -2344,7 +2339,7 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
   const attestMatch = async () => {
     if (!existingResult) return;
     const newAttestedBy = [...new Set([...attestedBy, leagueUser.playerId])];
-    const allDone = nonSignerPids.every(pid => newAttestedBy.includes(pid));
+    const allDone = isAttestedBy(attesters, newAttestedBy);
     const saved = await saveMatchResult({
       ...existingResult,
       attestedBy: newAttestedBy,
@@ -2431,6 +2426,11 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
       )}
       {!activeMatch && <ViewToggle />}
       {!activeMatch && FinalizeBanner}
+      {weekSch && (
+        <div style={{ textAlign: "center", marginBottom: 6, fontSize: FS.sm, fontWeight: FW.bold, color: K.t2, letterSpacing: .5 }}>
+          Week {week}{weekSch.date ? ` · ${weekSch.date}` : ""} · {side === "front" ? "Front 9" : "Back 9"}
+        </div>
+      )}
       {/* Status banners */}
       {isWeekLocked && (
         <div style={{ background: K.warn + "18", border: `1px solid ${K.warn}40`, borderRadius: 8, padding: "6px 10px", marginBottom: 4, fontSize: FS.sm, color: K.warn, fontWeight: FW.bold, textAlign: "center" }}>
@@ -2553,14 +2553,11 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
 
             {/* Attestation status + actions */}
             {isAlreadyFinalized && !isFullyAttested && !isWeekLocked && (() => {
-              const attestCount = attestedBy.length;
-              const needed = nonSignerPids.length;
-              const statusText = `${attestCount} of ${needed} attested`;
               return (
                 <div style={{ marginTop: 8 }}>
                   {/* Attestation progress */}
                   <div style={{ display: "flex", gap: 4, marginBottom: 6, flexWrap: "wrap", justifyContent: "center" }}>
-                    {nonSignerPids.map(pid => {
+                    {attesters.map(pid => {
                       const pl = playerMap[pid];
                       const done = attestedBy.includes(pid);
                       const lastName = pl ? pl.name.split(' ').pop() : "?";
@@ -2572,7 +2569,7 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
                     })}
                   </div>
                   <div style={{ textAlign: "center", fontSize: FS.xs, color: K.warn, fontWeight: FW.semibold, marginBottom: 6 }}>
-                    {statusText}
+                    {attesters.length > 1 ? "One of these golfers needs to attest" : "Waiting for attestation"}
                   </div>
 
                   {/* Attest button — for non-signers who haven't attested yet */}
@@ -2592,7 +2589,7 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
                   {/* Already attested but waiting for others */}
                   {iHaveAttested && !isFullyAttested && (
                     <div style={{ textAlign: "center", fontSize: 12, color: K.t3, fontWeight: FW.semibold, padding: "6px 0" }}>
-                      You attested — waiting for others
+                      You attested — waiting to finish
                     </div>
                   )}
 

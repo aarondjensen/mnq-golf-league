@@ -4,11 +4,12 @@ import { Pill, EmptyState, LoadingPanel, SkeletonList } from "../components/ui";
 import { buildHistoricalPlayers } from "../lib/handicap";
 import { getWeekSide } from "../lib/leagueConfig";
 import { isIndivGroupMatch } from "../lib/matches";
+import { I } from "../components/icons";
 import { lastNamesOnly } from "../lib/playerNames";
 import { buildSeedMap, buildPlayoffSeedMap, currentPlayoffRoundIdx, orderByBracketIdx } from "../lib/seeding";
 import { buildStandingsForSeed, recordPoints } from "../lib/standings";
 import { SharedScorecard } from "../components/SharedScorecard";
-import { readScoreEffective, getStrokesForHole, resultLetterFor } from "../lib/matchCalc";
+import { readScoreEffective, getStrokesForHole, resultLetterFor, bracketOutcome } from "../lib/matchCalc";
 import { autoHealMatchResults } from "../lib/autoHealMatchResults";
 import { IndividualLeaderboard } from "../components/IndividualLeaderboard";
 import { FunRounds } from "../components/FunRounds";
@@ -233,15 +234,17 @@ function PlayoffBracketView({ teams, players, schedule, matchResults, leagueConf
       const res = results.find(r => r.team1Id === m.team1 && r.team2Id === m.team2);
       const t1Pts = res?.team1Points || 0;
       const t2Pts = res?.team2Points || 0;
+      // Who advanced, by the same rule the seeder uses. Comparing points gets
+      // tiebreakers and match-play ties wrong.
+      const { winner } = bracketOutcome(res, m.team1, m.team2);
       return {
         team1: m.team1, team2: m.team2,
         seed1: getSeed(m.team1), seed2: getSeed(m.team2),
         name1: gn(m.team1), name2: gn(m.team2),
         players1: playerLastNames(m.team1), players2: playerLastNames(m.team2),
         t1Pts, t2Pts,
-        t1Won: res && t1Pts > t2Pts,
-        t2Won: res && t2Pts > t1Pts,
-        tied: res && t1Pts === t2Pts,
+        t1Won: winner === m.team1,
+        t2Won: winner === m.team2,
         resultText: res?.matchResultText || "",
         hasResult: !!res,
       };
@@ -842,7 +845,7 @@ function PlayoffBracketView({ teams, players, schedule, matchResults, leagueConf
                 // as BracketCard so the cards visually belong to the same
                 // family. `accent` colors the border + bg tint + label; team
                 // name stays in K.t1 for readability across all positions.
-                const podiumRow = (filled, accent, emoji, label, teamId) => (
+                const podiumRow = (filled, accent, label, teamId) => (
                   <div title={label} aria-label={label} style={{
                     height: ROW_HEIGHT, boxSizing: "border-box",
                     background: filled ? accent + "15" : K.card,
@@ -852,14 +855,10 @@ function PlayoffBracketView({ teams, players, schedule, matchResults, leagueConf
                     display: "flex", alignItems: "center", gap: 6,
                     overflow: "hidden",
                   }}>
-                    <span style={{ fontSize: FS.sm, lineHeight: 1, flexShrink: 0 }}>{emoji}</span>
-                    {/* A filled box drops the word: the medal already says it,
-                        and the column has no room for both it and the name. */}
-                    {!filled && (
-                      <span style={{
-                        fontSize: FS.micro, fontWeight: FW.heavy, color: K.t3,
-                        letterSpacing: .8, flexShrink: 0, textTransform: "uppercase",
-                      }}>{label}</span>
+                    {label === "Champion" ? (
+                      <span style={{ display: "flex", flexShrink: 0 }}>{I.trophy(13, accent)}</span>
+                    ) : (
+                      <span style={{ fontSize: FS.micro, fontWeight: FW.heavy, color: filled ? accent : K.t3, letterSpacing: .5, flexShrink: 0, textTransform: "uppercase" }}>{label}</span>
                     )}
                     {filled ? (
                       <>
@@ -890,19 +889,19 @@ function PlayoffBracketView({ teams, players, schedule, matchResults, leagueConf
                     <div style={{ height: 32 + 10 /* match header + its margin */ }} />
                     <div style={{ position: "relative", height: totalHeight }}>
                       <div style={{ position: "absolute", top: firstY, left: 0, right: 0 }}>
-                        {podiumRow(!!champCard, K.gold, "🏆", "Champion", champCard)}
+                        {podiumRow(!!champCard, K.gold, "Champion", champCard)}
                       </div>
                       <div style={{ position: "absolute", top: secondY, left: 0, right: 0 }}>
-                        {podiumRow(!!secondPlace, K.t2, "🥈", "2nd", secondPlace)}
+                        {podiumRow(!!secondPlace, K.t2, "2nd", secondPlace)}
                       </div>
                       {thirdPlace && thirdY != null && (
                         <>
                           <div style={{ position: "absolute", top: thirdY, left: 0, right: 0 }}>
-                            {podiumRow(!!thirdPlace.teamId, K.t2, "🥉", "3rd", thirdPlace.teamId)}
+                            {podiumRow(!!thirdPlace.teamId, K.t2, "3rd", thirdPlace.teamId)}
                           </div>
                           {fourthY != null && (
                             <div style={{ position: "absolute", top: fourthY, left: 0, right: 0 }}>
-                              {podiumRow(!!fourthPlace, K.t2, "4️⃣", "4th", fourthPlace)}
+                              {podiumRow(!!fourthPlace, K.t2, "4th", fourthPlace)}
                             </div>
                           )}
                         </>
