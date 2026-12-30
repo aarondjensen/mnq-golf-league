@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, memo } from "react";
-import { K, LIST_GAP, CARD_RADIUS } from "../theme";
-import { EmptyState, SubLabel, LoadingPanel } from "../components/ui";
+import { K, FS, LIST_GAP, CARD_RADIUS } from "../theme";
+import { Card, EmptyState, SubLabel, LoadingPanel } from "../components/ui";
 import { resolvePlayerHcpForWeek } from "../lib/handicap";
 import { resolveIndivRound } from "../lib/individualRounds";
 import { getWeekSide } from "../lib/leagueConfig";
@@ -82,7 +82,7 @@ function parseMatchMargin(text) {
 //
 // Performance: O(players × weeks × 9) per recompute. For 20 players over
 // 16 weeks that's ~3000 iterations — well within useMemo budget.
-export default function StatsView({ players, course, schedule, scoringRules, fetchSeasonScores, fetchAllScores, leagueConfig, leagueUser, teams, matchResults }) {
+export default function StatsView({ players, course, schedule, scoringRules, fetchSeasonScores, fetchAllScores, leagueConfig, leagueUser, teams, matchResults, courseLoading }) {
   const [scores, setScores] = useState({});
   const [allRounds, setAllRounds] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -117,13 +117,6 @@ export default function StatsView({ players, course, schedule, scoringRules, fet
   const [parsAgg,    setParsAgg]    = useState("total");
   const [birdiesAgg, setBirdiesAgg] = useState("total");
   const [eaglesAgg,  setEaglesAgg]  = useState("total");
-
-  // `loading` already starts true, so this only matters when the fetcher changes
-  // identity and we go round again. Done during render rather than synchronously
-  // inside the effect, which is what the rule is about — an effect that sets state
-  // on the way in commits one render, then immediately schedules another.
-  const [syncedFetcher, setSyncedFetcher] = useState(fetchSeasonScores);
-  if (fetchSeasonScores !== syncedFetcher) { setSyncedFetcher(fetchSeasonScores); setLoading(true); }
 
   useEffect(() => {
     if (!fetchSeasonScores) return;
@@ -493,7 +486,7 @@ export default function StatsView({ players, course, schedule, scoringRules, fet
     }
   };
 
-  if (loading) return <LoadingPanel />;
+  if (loading || (!course && courseLoading)) return <LoadingPanel />;
   if (!course) return <EmptyState icon="barChart" title="Course not configured" subtitle="Stats unlock once the commissioner sets up the course." />;
   if (!stats.length) return <EmptyState icon="barChart" title="No completed rounds yet" subtitle="Stats appear here as players post 9-hole rounds." />;
 
@@ -511,6 +504,20 @@ export default function StatsView({ players, course, schedule, scoringRules, fet
       .filter(s => valueFn(s) !== null && valueFn(s) !== undefined)
       .sort((a, b) => sortDir === 'asc' ? valueFn(a) - valueFn(b) : valueFn(b) - valueFn(a));
     if (!allSorted.length) return null;
+    // A count board nobody is on yet (no eagles all season) would otherwise
+    // rank the whole league tied for 1st. The header stays so a toggle on it
+    // can still be switched back.
+    if (sortDir !== 'asc' && allSorted.every(s => valueFn(s) === 0)) {
+      return (
+        <div style={{ marginBottom: 16 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6, minHeight: 18 }}>
+            <SubLabel>{title}</SubLabel>
+            {headerToggle}
+          </div>
+          <Card><div style={{ fontSize: FS.sm, color: K.t3, textAlign: "center" }}>None yet</div></Card>
+        </div>
+      );
+    }
     const isExpanded = !!expandedBoards[title];
     const collapsedCount = 5;
     const hasMore = allSorted.length > collapsedCount;

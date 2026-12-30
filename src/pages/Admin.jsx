@@ -160,7 +160,7 @@ const Radio = ({ items, value, onChange }) => (
 
 
 export default function AdminView(props) {
-  const { groupResults, players, savePlayer, deletePlayer, teams, saveTeam, schedule, saveWeekSchedule, setWeekSchedule, deleteWeekSchedule, course, saveCourseData, scoringRules, saveScoringRules, leagueConfig, saveLeagueConfig, members, saveMember, deleteMember, matchResults, saveMatchResult, clearWeekData, fetchSeasonScores, fetchAllScores } = props;
+  const { groupResults, players, savePlayer, deletePlayer, teams, saveTeam, deleteTeam, schedule, saveWeekSchedule, setWeekSchedule, deleteWeekSchedule, course, saveCourseData, scoringRules, saveScoringRules, leagueConfig, saveLeagueConfig, members, saveMember, deleteMember, matchResults, saveMatchResult, clearWeekData, fetchSeasonScores, fetchAllScores } = props;
   const [sec, setSec] = useState(null);
 
   // ── Derive actionable status for the dashboard banner ──
@@ -314,12 +314,12 @@ export default function AdminView(props) {
   ];
 
   if (sec === "players") return <AdminPlayers players={players} savePlayer={savePlayer} deletePlayer={deletePlayer} course={course} teams={teams} members={members} saveMember={saveMember} onBack={() => setSec(null)} />;
-  if (sec === "teams") return <AdminTeams teams={teams} saveTeam={saveTeam} players={players} onBack={() => setSec(null)} />;
+  if (sec === "teams") return <AdminTeams teams={teams} saveTeam={saveTeam} deleteTeam={deleteTeam} schedule={schedule} players={players} onBack={() => setSec(null)} />;
   if (sec === "course") return <AdminCourse course={course} saveCourseData={saveCourseData} onBack={() => setSec(null)} />;
   if (sec === "schedule") return <AdminSchedule groupResults={groupResults} schedule={schedule} saveWeekSchedule={saveWeekSchedule} setWeekSchedule={setWeekSchedule} deleteWeekSchedule={deleteWeekSchedule} applyScheduleOps={props.applyScheduleOps} teams={teams} players={players} course={course} scoringRules={scoringRules} leagueConfig={leagueConfig} saveLeagueConfig={saveLeagueConfig} matchResults={props.matchResults} autoSeedIfReady={props.autoSeedIfReady} clearWeekData={clearWeekData} fetchSeasonScores={fetchSeasonScores} fetchAllScores={fetchAllScores} onBack={() => setSec(null)} />;
   if (sec === "scoring") return <AdminScoring scoring={scoringRules} saveScoringRules={saveScoringRules} leagueConfig={leagueConfig} saveLeagueConfig={saveLeagueConfig} onBack={() => setSec(null)} />;
   if (sec === "members") return <AdminMembers members={members} saveMember={saveMember} deleteMember={deleteMember} players={players} onBack={() => setSec(null)} />;
-  if (sec === "config") return <AdminConfig config={leagueConfig} saveLeagueConfig={saveLeagueConfig} resetSeasonData={props.resetSeasonData} importHistoricalScores={props.importHistoricalScores} recalcHandicaps={props.recalcHandicaps} matchResults={matchResults} saveMatchResult={saveMatchResult} schedule={schedule} teams={teams} scoringRules={scoringRules} saveScoringRules={saveScoringRules} onBack={() => setSec(null)} />;
+  if (sec === "config") return <AdminConfig config={leagueConfig} saveLeagueConfig={saveLeagueConfig} resetSeasonData={props.resetSeasonData} startNewSeason={props.startNewSeason} season={props.season} seasonComplete={props.seasonComplete} importHistoricalScores={props.importHistoricalScores} recalcHandicaps={props.recalcHandicaps} matchResults={matchResults} saveMatchResult={saveMatchResult} schedule={schedule} teams={teams} scoringRules={scoringRules} saveScoringRules={saveScoringRules} onBack={() => setSec(null)} />;
   // Push notifications admin — separate file so the giant Admin.jsx
   // doesn't grow further. Inherits commish gating from Admin itself.
   if (sec === "pushstatus") return (
@@ -599,7 +599,15 @@ function AdminPlayers({ players, savePlayer, deletePlayer, course, teams, member
 }
 
 
-function AdminTeams({ teams, saveTeam, players, onBack }) {
+// Lowest unused `_tN` id. Ids are not reassigned by position because removed
+// teams leave gaps.
+function nextTeamId(rows) {
+  let n = 1;
+  while (rows.some(r => r.id === `${LEAGUE_ID}_t${n}`)) n++;
+  return `${LEAGUE_ID}_t${n}`;
+}
+
+function AdminTeams({ teams, saveTeam, deleteTeam, schedule, players, onBack }) {
   const activePlayers = players.filter(p => p.status !== "inactive").sort((a, b) => a.name.localeCompare(b.name));
 
   const buildName = (p1Id, p2Id) => {
@@ -615,14 +623,17 @@ function AdminTeams({ teams, saveTeam, players, onBack }) {
   };
 
   const [rows, setRows] = useState(() => {
-    const teamCount = Math.max(teams.length, 2);
-    const r = [];
-    for (let i = 0; i < teamCount; i++) {
-      const t = teams[i];
-      r.push({ id: t?.id || `${LEAGUE_ID}_t${i + 1}`, name: t?.name || "", player1: t?.player1 || "", player2: t?.player2 || "" });
-    }
+    // Numeric sort: a plain string sort puts t10 ahead of t2.
+    const sorted = [...teams].sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+    const r = sorted.map(t => ({ id: t.id, name: t.name || "", player1: t.player1 || "", player2: t.player2 || "" }));
+    const wanted = Math.max(r.length, Math.floor(activePlayers.length / 2), 2);
+    while (r.length < wanted) r.push({ id: nextTeamId(r), name: "", player1: "", player2: "" });
     return r;
   });
+
+  const addTeam = () => {
+    setRows(prev => [...prev, { id: nextTeamId(prev), name: "", player1: "", player2: "" }]);
+  };
 
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -753,15 +764,45 @@ function AdminTeams({ teams, saveTeam, players, onBack }) {
     setDirty(true);
   };
 
+  // Returns false when nothing (or not everything) was saved, so the Back
+  // flow can keep the user on the screen instead of dropping their edits.
   const saveAll = async () => {
+    const emptied = rows.filter(r => !r.player1 && !r.player2 && teams.some(t => t.id === r.id));
+    const scheduled = emptied.filter(r => (schedule || []).some(w => (w.matches || []).some(m => m.team1 === r.id || m.team2 === r.id)));
+    const oldName = (r) => teams.find(t => t.id === r.id)?.name || "A team";
+    if (scheduled.length) {
+      await confirm({
+        title: "Team is on the schedule",
+        message: `${scheduled.map(oldName).join(", ")} can't be removed while the schedule includes it. Put players back on the team, or regenerate the schedule first.`,
+        confirmLabel: "OK",
+        cancelLabel: "Close",
+      });
+      return false;
+    }
+    if (emptied.length && !(await confirm({
+      title: emptied.length === 1 ? "Remove team?" : "Remove teams?",
+      message: `${emptied.map(oldName).join(", ")} ${emptied.length === 1 ? "has" : "have"} no players and will be removed.`,
+      confirmLabel: "Remove",
+      destructive: true,
+    }))) return false;
+
     setSaving(true);
+    let ok = true;
     for (const r of rows) {
       if (r.player1 || r.player2) {
-        await saveTeam({ id: r.id, name: r.name || buildName(r.player1, r.player2), player1: r.player1, player2: r.player2 });
+        const res = await saveTeam({ id: r.id, name: r.name || buildName(r.player1, r.player2), player1: r.player1, player2: r.player2 });
+        if (res === null) ok = false;
       }
     }
+    for (const r of emptied) {
+      if ((await deleteTeam(r.id)) === null) ok = false;
+    }
     setSaving(false);
-    setDirty(false);
+    setDirty(!ok);
+    if (!ok) {
+      await confirm({ title: "Teams didn't save", message: "Check your connection and tap Save All again.", confirmLabel: "OK", cancelLabel: "Close" });
+    }
+    return ok;
   };
 
   const handleBack = async () => {
@@ -772,8 +813,7 @@ function AdminTeams({ teams, saveTeam, players, onBack }) {
       confirmLabel: "Save",
       cancelLabel: "Discard",
     })) {
-      await saveAll();
-      onBack();
+      if (await saveAll()) onBack();
     } else {
       onBack();
     }
@@ -1033,6 +1073,8 @@ function AdminTeams({ teams, saveTeam, players, onBack }) {
         })}
       </div>
 
+      <button onClick={addTeam} style={{ width: "100%", padding: 10, borderRadius: 8, background: "transparent", border: `1px dashed ${K.bdr}`, color: K.t2, fontSize: FS.sm, fontWeight: FW.bold, cursor: "pointer", marginTop: 8 }}>+ Add team</button>
+
       {dirty && (
         <button onClick={saveAll} disabled={saving} style={{ width: "100%", padding: 12, borderRadius: 8, background: K.act, border: "none", color: K.bg, fontSize: FS.base, fontWeight: FW.bold, cursor: "pointer", marginTop: 12, opacity: saving ? .6 : 1 }}>
           {saving ? "Saving..." : "Save All Teams"}
@@ -1141,9 +1183,9 @@ function AdminCourse({ course, saveCourseData, onBack }) {
     return (
       <div style={{ marginBottom: 12 }}>
         <div style={{ fontSize: FS.xs, color: K.t3, fontWeight: FW.semibold, marginBottom: 6 }}>{label}</div>
-        <div style={{ display: "flex", gap: 6 }}>
+        <div style={{ display: "flex", gap: 4 }}>
           {Array.from({ length: 9 }, (_, i) => (
-            <div key={i} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}>
+            <div key={i} style={{ flex: "1 1 0", minWidth: 0, maxWidth: 42, display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}>
               <div style={{ fontSize: FS.xs, color: K.t3, fontWeight: FW.semibold }}>{offset + i + 1}</div>
               <input
                 ref={el => { getRef(dataKey, i).current = el; }}
@@ -1153,7 +1195,7 @@ function AdminCourse({ course, saveCourseData, onBack }) {
                 inputMode="numeric"
                 maxLength={2}
                 className="hole-input"
-                style={{ width: 42, height: 40, padding: "4px 2px", borderRadius: 6, background: K.inp, border: `1px solid ${K.bdr}`, color: K.t1, fontSize: FS.lg, textAlign: "center", fontWeight: FW.semibold }}
+                style={{ width: "100%", height: 40, padding: "4px 0", borderRadius: 6, background: K.inp, border: `1px solid ${K.bdr}`, color: K.t1, fontSize: FS.lg, textAlign: "center", fontWeight: FW.semibold }}
               />
             </div>
           ))}
@@ -1392,6 +1434,12 @@ function AdminSchedule({ groupResults, schedule, saveWeekSchedule, applySchedule
     ? cfg.seededWeeks
     : Math.max(0, cfg.regularWeeks - rrWeekCount);
   const computedRegularWeeks = rrWeekCount + seededWeekCount;
+  // One round card per playoff week, whether or not one has been stored yet.
+  // Rounds used to be created only by CHANGING the playoff-week count, so a
+  // season generated on the default of 2 showed an empty bracket with no way
+  // to add to it.
+  const bracketRounds = Array.from({ length: Math.max(0, cfg.playoffWeeks || 0) }, (_, i) =>
+    cfg.playoffRounds?.[i] || { name: `Round ${i + 1}`, matchups: [] });
   const subTotal = rrWeekCount + seededWeekCount + cfg.playoffWeeks;
   // Total season weeks is always derived — RR + Seeded + Playoffs. No user override.
   const totalWeeks = subTotal;
@@ -2381,7 +2429,7 @@ function AdminSchedule({ groupResults, schedule, saveWeekSchedule, applySchedule
                 round; top-of-bracket is 1v4 / 2v3 for a 4-team semifinal. Re-presets
                 only affect the FIRST round — subsequent rounds typically depend on
                 winners and need per-league configuration. */}
-            {teams.length >= 2 && (cfg.playoffRounds || []).length > 0 && (
+            {teams.length >= 2 && bracketRounds.length > 0 && (
               <Card style={{ padding: "10px 12px", marginBottom: 8, background: K.inp, border: `1px dashed ${K.bdr}` }}>
                 <div style={{ fontSize: FS.xs, fontWeight: FW.bold, color: K.t3, letterSpacing: 1, textTransform: "uppercase", marginBottom: 6 }}>
                   Quick Setup — Round 1
@@ -2408,7 +2456,7 @@ function AdminSchedule({ groupResults, schedule, saveWeekSchedule, applySchedule
                     ]}] : []),
                   ].map((preset, i) => (
                     <button key={i} onClick={() => {
-                      const rounds = [...(cfg.playoffRounds || [])];
+                      const rounds = [...bracketRounds];
                       if (rounds[0]) {
                         rounds[0] = { ...rounds[0], matchups: preset.fn() };
                         setCfg({ ...cfg, playoffRounds: rounds });
@@ -2428,14 +2476,14 @@ function AdminSchedule({ groupResults, schedule, saveWeekSchedule, applySchedule
               </Card>
             )}
 
-            {(cfg.playoffRounds || []).map((round, ri) => {
+            {bracketRounds.map((round, ri) => {
               const roundWeekNum = computedRegularWeeks + ri + 1;
-              const prevRound = ri > 0 ? (cfg.playoffRounds || [])[ri - 1] : null;
+              const prevRound = ri > 0 ? bracketRounds[ri - 1] : null;
               const prevWinnerCount = prevRound ? prevRound.matchups.length : 0;
               const seedOptions = Array.from({ length: teams.length }, (_, i) => i + 1);
 
               const updateRound = (field, val) => {
-                const rounds = [...(cfg.playoffRounds || [])];
+                const rounds = [...bracketRounds];
                 rounds[ri] = { ...rounds[ri], [field]: val };
                 setCfg({ ...cfg, playoffRounds: rounds });
               };
@@ -4524,7 +4572,7 @@ function AdminMembers({ members, saveMember, deleteMember, players, onBack }) {
 }
 
 
-function AdminConfig({ config, saveLeagueConfig, resetSeasonData, recalcHandicaps, matchResults, saveMatchResult, teams, scoringRules, saveScoringRules, onBack }) {
+function AdminConfig({ config, saveLeagueConfig, resetSeasonData, startNewSeason, season, seasonComplete, recalcHandicaps, matchResults, saveMatchResult, teams, scoringRules, saveScoringRules, onBack }) {
   // Two forms in one screen — the league config and the handicap rules — each on
   // useDirtyForm, which owns the "sync from Firestore unless the user is
   // mid-edit" behaviour this component used to spell out by hand. `dirty` is
@@ -4591,6 +4639,31 @@ function AdminConfig({ config, saveLeagueConfig, resetSeasonData, recalcHandicap
     setResetting(false);
   };
 
+  const [rolling, setRolling] = useState(false);
+  const [rollResult, setRollResult] = useState(null);
+  const handleNewSeason = async () => {
+    // Saving an edit afterwards would write the old season back over the new one.
+    if (dirty) {
+      setRollResult({ error: "Save your changes above first." });
+      return;
+    }
+    if (!(await confirm({
+      title: `Close ${season} and start ${season + 1}?`,
+      message: `${seasonComplete ? "" : `The ${season} season isn't finished. `}Players, teams, course, settings and scoring history stay. The ${season} schedule, match results, CTPs and attendance are archived and cleared. Make sure everyone has the latest version of the app first.`,
+      confirmLabel: `Start ${season + 1}`,
+      destructive: true,
+    }))) return;
+    setRolling(true);
+    setRollResult(null);
+    try {
+      const next = await startNewSeason();
+      setRollResult({ season: next.season });
+    } catch (e) {
+      setRollResult({ error: e.message });
+    }
+    setRolling(false);
+  };
+
   const handleAttestAll = async () => {
     const unattested = (matchResults || []).filter(r => r.attested !== true);
     if (unattested.length === 0) {
@@ -4643,7 +4716,7 @@ function AdminConfig({ config, saveLeagueConfig, resetSeasonData, recalcHandicap
       <SubLabel>League Basics</SubLabel>
       <Card style={{ padding: 14, marginBottom: 16 }}>
         <div style={{ marginBottom: 10 }}><div style={{ fontSize: FS.xs, color: K.t3, marginBottom: 4 }}>League Name</div><input value={lc.name} onChange={e => { setLc({ ...lc, name: e.target.value }); }} style={{ width: "100%", padding: 10, borderRadius: 8, background: K.inp, border: `1px solid ${K.bdr}`, color: K.t1, fontSize: FS.base }} /></div>
-        <div style={{ marginBottom: 10 }}><div style={{ fontSize: FS.xs, color: K.t3, marginBottom: 4 }}>Season Year</div><input value={lc.year} onChange={e => { setLc({ ...lc, year: parseInt(e.target.value) || 2026 }); }} type="number" inputMode="numeric" style={{ width: "100%", padding: 10, borderRadius: 8, background: K.inp, border: `1px solid ${K.bdr}`, color: K.t1, fontSize: FS.base }} /></div>
+        <div style={{ marginBottom: 10 }}><div style={{ fontSize: FS.xs, color: K.t3, marginBottom: 4 }}>Season</div><div style={{ fontSize: FS.base, fontWeight: FW.bold, color: K.t1 }}>{season}</div><div style={{ fontSize: FS.xs, color: K.t3, marginTop: 4 }}>Changes with "Start new season" below.</div></div>
         <div><div style={{ fontSize: FS.xs, color: K.t3, marginBottom: 4 }}>Invite Code</div><input value={lc.inviteCode || ""} onChange={e => { setLc({ ...lc, inviteCode: e.target.value.toUpperCase() }); }} placeholder="e.g. MNQ2026" style={{ width: "100%", padding: 10, borderRadius: 8, background: K.inp, border: `1px solid ${K.bdr}`, color: K.t1, fontSize: FS.base, letterSpacing: 2, textTransform: "uppercase" }} /><div style={{ fontSize: FS.xs, color: K.t3, marginTop: 4 }}>New members must enter this code to join. Leave blank to allow anyone.</div></div>
       </Card>
 
@@ -4698,6 +4771,28 @@ function AdminConfig({ config, saveLeagueConfig, resetSeasonData, recalcHandicap
             </Card>
           )}
         </>
+      )}
+
+      {startNewSeason && (
+        <div style={{ marginTop: 16 }}>
+          <SubLabel>Next Season</SubLabel>
+          <Card style={{ padding: 14 }}>
+            <div style={{ fontSize: FS.sm, color: K.t2, marginBottom: 10, lineHeight: 1.5 }}>
+              {rollResult?.season ? `${rollResult.season - 1} is closed.` : `Close ${season} and start ${season + 1}. Players, teams, course, settings and scoring history stay. Schedule and results are archived and cleared.`}
+            </div>
+            {/* Gone once it has worked, so a second tap can't chase the first. */}
+            {!rollResult?.season && <button onClick={handleNewSeason} disabled={rolling} style={{ width: "100%", padding: 12, borderRadius: 8, background: K.act + "15", border: `1.5px solid ${K.act}60`, color: K.t1, fontSize: FS.sm, fontWeight: FW.bold, cursor: rolling ? "default" : "pointer", opacity: rolling ? 0.6 : 1 }}>
+              {rolling ? "Working..." : "Start New Season"}
+            </button>}
+            {rollResult && (
+              <div role="status" style={{ fontSize: FS.sm, marginTop: 8, textAlign: "center", fontWeight: FW.semibold, color: rollResult.error ? K.red : K.grn }}>
+                {rollResult.error
+                  ? `Not started. ${rollResult.error} Nothing is lost; you can try again.`
+                  : `${rollResult.season} is open. Generate its schedule in Admin → Schedule.`}
+              </div>
+            )}
+          </Card>
+        </div>
       )}
 
       {/* ── Danger Zone — destructive only ── */}

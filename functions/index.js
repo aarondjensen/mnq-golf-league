@@ -268,7 +268,7 @@ exports.onWeekLocked = onDocumentWritten(
 //  TRIGGER 2 — Match Result Signed (Time to attest your scorecard)
 // ═════════════════════════════════════════════════════════════════════════
 // Fires on the creation of a league_match_results document. The signer
-// has just submitted; the 3 other players in the match need to attest.
+// has just submitted; one golfer from the other team needs to attest.
 // Important — we filter by "is this the first time we've seen this doc":
 //   - If before existed → it's an UPDATE (probably an attestation arriving
 //     incrementally). Don't re-fire; would spam non-attesters who haven't
@@ -300,13 +300,15 @@ exports.onMatchResultSigned = onDocumentWritten(
       const matchPids = await resolveMatchPlayers(team1Id, team2Id);
       const absent = await fetchAbsentPidsForWeek(week);
 
-      // Recipients = all match players EXCEPT the signer, already-attested,
-      // and absent players. Absent players auto-substitute and don't attest.
-      const recipients = matchPids.filter(pid =>
-        pid !== signedByPlayerId
-        && !attestedBy.includes(pid)
-        && !absent.has(pid)
-      );
+      // One golfer from the other team attests, so notify the present
+      // opponents. Mirrors attesterPids in src/lib/attest.js.
+      const team1Pids = await resolveMatchPlayers(team1Id, null);
+      const team2Pids = matchPids.filter(pid => !team1Pids.includes(pid));
+      const signerTeam = [team1Pids, team2Pids].find(t => t.includes(signedByPlayerId)) || [];
+      const present = matchPids.filter(pid => pid !== signedByPlayerId && !absent.has(pid));
+      const opponents = signerTeam.length ? present.filter(pid => !signerTeam.includes(pid)) : present;
+      const recipients = (opponents.length ? opponents : present)
+        .filter(pid => !attestedBy.includes(pid));
 
       if (recipients.length === 0) {
         logger.info("onMatchResultSigned: no recipients (all absent or pre-attested)", { week });

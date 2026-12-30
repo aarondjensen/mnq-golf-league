@@ -79,6 +79,11 @@ service cloud.firestore {
       allow read: if signedIn();
       allow write: if isCommissioner();
     }
+    // Closed seasons, written by "Start new season" (lib/seasonRollover).
+    match /league_season_archive/{docId} {
+      allow read: if signedIn();
+      allow write: if isCommissioner();
+    }
 
     // ── Gameplay data — any member writes ──
     // Live scoring (saveScore), peer finalize/attest (saveMatchResult),
