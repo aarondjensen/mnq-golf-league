@@ -579,6 +579,7 @@ function PlayoffBracketView({ teams, players, schedule, matchResults, leagueConf
         })();
 
         const COL_WIDTH = 132;         // column width — snug but fits the longest team names
+        const PODIUM_WIDTH = 176;      // wider: both last names share one line here
         const CARD_HEIGHT = 52;        // approx height of a 2-team BracketCard after padding trim
         const BASE_GAP = 16;           // gap between matchups — breathable, not cramped
         const COL_SPACING = 12;        // horizontal space between columns (connector width)
@@ -842,7 +843,7 @@ function PlayoffBracketView({ teams, players, schedule, matchResults, leagueConf
                 // family. `accent` colors the border + bg tint + label; team
                 // name stays in K.t1 for readability across all positions.
                 const podiumRow = (filled, accent, emoji, label, teamId) => (
-                  <div style={{
+                  <div title={label} aria-label={label} style={{
                     height: ROW_HEIGHT, boxSizing: "border-box",
                     background: filled ? accent + "15" : K.card,
                     border: `1px solid ${filled ? accent + "60" : K.bdr}`,
@@ -852,10 +853,14 @@ function PlayoffBracketView({ teams, players, schedule, matchResults, leagueConf
                     overflow: "hidden",
                   }}>
                     <span style={{ fontSize: FS.sm, lineHeight: 1, flexShrink: 0 }}>{emoji}</span>
-                    <span style={{
-                      fontSize: FS.micro, fontWeight: FW.heavy, color: filled ? accent : K.t3,
-                      letterSpacing: .8, flexShrink: 0, textTransform: "uppercase",
-                    }}>{label}</span>
+                    {/* A filled box drops the word: the medal already says it,
+                        and the column has no room for both it and the name. */}
+                    {!filled && (
+                      <span style={{
+                        fontSize: FS.micro, fontWeight: FW.heavy, color: K.t3,
+                        letterSpacing: .8, flexShrink: 0, textTransform: "uppercase",
+                      }}>{label}</span>
+                    )}
                     {filled ? (
                       <>
                         <div style={{
@@ -881,7 +886,7 @@ function PlayoffBracketView({ teams, players, schedule, matchResults, leagueConf
                 );
 
                 return (
-                  <div style={{ width: COL_WIDTH, flexShrink: 0, display: "flex", flexDirection: "column" }}>
+                  <div style={{ width: PODIUM_WIDTH, flexShrink: 0, display: "flex", flexDirection: "column" }}>
                     <div style={{ height: 32 + 10 /* match header + its margin */ }} />
                     <div style={{ position: "relative", height: totalHeight }}>
                       <div style={{ position: "absolute", top: firstY, left: 0, right: 0 }}>
@@ -1581,11 +1586,11 @@ export default function StandingsView({ teams, players, matchResults, leagueConf
             const isExp = expanded === s.teamId;
             const results = isExp ? getTeamResults(s.teamId) : [];
             const curPos = i + 1;
-            // Displayed Pts comes from the canonical recordPoints helper in
-            // lib/league.js (2 per win, 1 per tie) — the same function the
-            // record-mode sort in buildStandingsForSeed uses, so the Pts
-            // column and the row order can never disagree.
-            const recordPts = recordPoints(s);
+            // Show the number the table is SORTED by. buildStandingsForSeed
+            // ranks on recordPoints (2 per win, 1 per tie) in "record" mode and
+            // on accumulated match points otherwise — showing record points in
+            // both put a 5 above a 7 in a points league.
+            const shownPts = leagueConfig?.standingsMethod === "record" ? recordPoints(s) : s.points;
             const prevPos = prevPositionMap[s.teamId];
             const posChange = (prevPos && latestLockedWeek > 0) ? prevPos - curPos : null;
 
@@ -1646,7 +1651,7 @@ export default function StandingsView({ teams, players, matchResults, leagueConf
                       stacked pair follows with W-L-T at FW.medium in K.t2
                       over HW, the tiebreaker, at FS.xs in K.hcpBlue. */}
                   <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 0 }}>
-                    <div style={ptsColStyle}>{recordPts}</div>
+                    <div style={ptsColStyle}>{shownPts}</div>
                     <div style={wltHwStyle}>
                       <div style={{ fontWeight: FW.medium, color: K.t2, fontVariantNumeric: "tabular-nums" }}>{s.w}-{s.l}-{s.t}</div>
                       <div style={{ fontSize: FS.xs, fontWeight: FW.bold, color: K.hcpBlue }}>{s.hw}</div>

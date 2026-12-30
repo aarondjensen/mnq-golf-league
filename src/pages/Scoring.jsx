@@ -1,6 +1,6 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { K, LIST_GAP, FS, FW } from "../theme";
-import { BackBtn, Card, EmptyState } from "../components/ui";
+import { BackBtn, Card, EmptyState, LoadingPanel } from "../components/ui";
 import { I } from "../components/icons";
 import { resolveIndivRound, IND_WITHDRAW } from "../lib/individualRounds";
 import { getWeekSide } from "../lib/leagueConfig";
@@ -95,7 +95,7 @@ function computeMatchStatus(t1Pids, t2Pids, getScore, getStrokes) {
 // ═══════════════════════════════════════════════════════════════
 //  MAIN COMPONENT
 // ═══════════════════════════════════════════════════════════════
-export default function LiveScoringView({ groupResults, saveGroupResult, deleteGroupResult, fetchSeasonScores, fetchAllScores, leagueUser, players, teams, course, schedule, holeScores, saveScore, scoringRules, matchResults, saveMatchResult, deleteMatchResult, ctpData, saveCtp, setLiveWeek, isComm, commMode, leagueConfig, saveWeekSchedule, applyScheduleOps, openAllMatches, onAllMatchesOpened, openFinalize, onFinalizeOpened, forceWeek, onForceWeekUsed, setPopupOpen, recalcHandicaps, clearWeekData, autoSeedIfReady, attendance, saveAttendance, funRounds, saveFunRound, deleteFunRound, funScores, saveFunScores, season, appToast }) {
+export default function LiveScoringView({ groupResults, saveGroupResult, deleteGroupResult, fetchSeasonScores, fetchAllScores, leagueUser, players, teams, course, courseLoading, schedule, holeScores, saveScore, scoringRules, matchResults, saveMatchResult, deleteMatchResult, ctpData, saveCtp, setLiveWeek, isComm, commMode, leagueConfig, saveWeekSchedule, applyScheduleOps, openAllMatches, onAllMatchesOpened, openFinalize, onFinalizeOpened, forceWeek, onForceWeekUsed, setPopupOpen, recalcHandicaps, clearWeekData, autoSeedIfReady, attendance, saveAttendance, funRounds, saveFunRound, deleteFunRound, funScores, saveFunScores, season, appToast }) {
   const [activeMatch, setActiveMatch] = useState(null);
   const [curHole, setCurHole] = useState(0);
   // 4-way view toggle: "myMatch" (default scoring view), "allMatches" (week
@@ -978,6 +978,7 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
   //   4. User linked but no match this week → silently switch to All
   //      Matches view (returning null lets the next render pick it up).
   // ═════════════════════════════════════════════════════════════════════
+  if (!course?.name && courseLoading) return <LoadingPanel />;
   if (!course?.name) return <EmptyState icon="flag" title="Course not configured" subtitle={isComm ? "Set up the course in Admin → Course." : undefined} />;
   if (!matches.length) return <EmptyState icon="calendar" title="No matches this week" subtitle={isComm ? "Set the schedule in Admin → Schedule." : undefined} />;
 

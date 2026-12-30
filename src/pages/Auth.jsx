@@ -155,13 +155,14 @@ export function JoinScreen({ authUser, members, players, saveMember, doSignOut, 
   const [inviteCode, setInviteCode] = useState("");
   const [codeError, setCodeError] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const isFirstUser = members.length === 0;
   const existingMember = members.find(m => m.uid === authUser.uid);
   const assigned = members.map(m => m.playerId).filter(Boolean);
   const needsLink = existingMember && !existingMember.playerId && players.length > 0;
   const storedCode = leagueConfig?.inviteCode || "";
 
-  const handleJoin = async (asCommissioner = false) => {
+  const handleJoin = async () => {
     // Check invite code (skip for first user/commissioner setup, or if already a member needing to link)
     if (!isFirstUser && !existingMember && storedCode) {
       if (inviteCode.toUpperCase().trim() !== storedCode.toUpperCase().trim()) {
@@ -170,15 +171,24 @@ export function JoinScreen({ authUser, members, players, saveMember, doSignOut, 
       }
     }
     setBusy(true);
-    await saveMember({ id: existingMember?.id || `${LEAGUE_ID}_${authUser.uid}`, uid: authUser.uid, email: authUser.email, name: authUser.displayName || authUser.email?.split("@")[0] || "Player", playerId: selectedPlayer || null, isCommissioner: asCommissioner || existingMember?.isCommissioner || false });
+    setSaveFailed(false);
+    // Never sends isCommissioner: true for a new member — the security rules
+    // reject that write, so the first commissioner is set in the console.
+    const res = await saveMember({ id: existingMember?.id || `${LEAGUE_ID}_${authUser.uid}`, uid: authUser.uid, email: authUser.email, name: authUser.displayName || authUser.email?.split("@")[0] || "Player", playerId: selectedPlayer || null, isCommissioner: existingMember?.isCommissioner || false });
+    if (res === null) setSaveFailed(true);
     setBusy(false);
   };
 
-  const title = needsLink ? "Link Your Profile" : isFirstUser ? "Welcome!" : "Join League";
-  const subtitle = needsLink
+  // Joined, but the commissioner has not created any player profiles to link.
+  const waiting = !!existingMember && players.length === 0;
+
+  const title = waiting ? "You're in" : needsLink ? "Link Your Profile" : isFirstUser ? "Welcome!" : "Join League";
+  const subtitle = waiting
+    ? "Waiting for the commissioner to add player profiles. This screen updates on its own."
+    : needsLink
     ? "Select your player profile to get started:"
     : isFirstUser
-    ? "You're the first one here! Set yourself up as commissioner to get started."
+    ? "You're the first one here. Register, then set isCommissioner to true on your league_members document in the Firebase console."
     : players.length > 0
     ? "Select your player profile to join:"
     : "No player profiles yet — your commissioner is still setting up.";
@@ -194,8 +204,8 @@ export function JoinScreen({ authUser, members, players, saveMember, doSignOut, 
         <div style={{ color: K.t3, fontSize: FS.sm, marginBottom: 6 }}>Signed in as <span style={{ color: K.t2, fontWeight: FW.semibold }}>{authUser.email}</span></div>
         <div style={{ color: K.t2, fontSize: FS.sm, marginBottom: 16, lineHeight: 1.5, padding: "0 12px" }}>{subtitle}</div>
 
-        {isFirstUser ? (
-          <button onClick={() => handleJoin(true)} disabled={busy} style={{ width: "100%", padding: "14px", borderRadius: 12, background: K.act, border: "none", color: K.bg, fontSize: FS.base, fontWeight: FW.bold, cursor: "pointer", opacity: busy ? .6 : 1 }}>Create League as Commissioner</button>
+        {waiting ? null : isFirstUser ? (
+          <button onClick={handleJoin} disabled={busy} style={{ width: "100%", padding: "14px", borderRadius: 12, background: K.act, border: "none", color: K.bg, fontSize: FS.base, fontWeight: FW.bold, cursor: "pointer", opacity: busy ? .6 : 1 }}>Register</button>
         ) : (<>
           {needsCode && (
             <div style={{ marginBottom: 12 }}>
@@ -214,10 +224,11 @@ export function JoinScreen({ authUser, members, players, saveMember, doSignOut, 
               {players.filter(p => !assigned.includes(p.id) || (existingMember && p.id === existingMember.playerId)).sort((a, b) => a.name.localeCompare(b.name)).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           )}
-          <button onClick={() => handleJoin(false)} disabled={busy || (players.length > 0 && !selectedPlayer)} style={{ width: "100%", padding: "14px", borderRadius: 12, background: (players.length > 0 && !selectedPlayer) ? K.t3 : K.act, border: "none", color: K.bg, fontSize: FS.base, fontWeight: FW.bold, cursor: "pointer", opacity: busy ? .6 : 1 }}>
+          <button onClick={handleJoin} disabled={busy || (players.length > 0 && !selectedPlayer)} style={{ width: "100%", padding: "14px", borderRadius: 12, background: (players.length > 0 && !selectedPlayer) ? K.t3 : K.act, border: "none", color: K.bg, fontSize: FS.base, fontWeight: FW.bold, cursor: "pointer", opacity: busy ? .6 : 1 }}>
             {needsLink ? "Link Profile" : "Join League"}
           </button>
         </>)}
+        {saveFailed && <div role="alert" style={{ color: "#f87171", fontSize: FS.sm, marginTop: 8 }}>That didn't save. Check your connection and try again.</div>}
         <button onClick={doSignOut} style={{ background: "none", border: "none", color: K.t3, fontSize: FS.sm, cursor: "pointer", marginTop: 12 }}>Sign out</button>
       </div>
     </div>

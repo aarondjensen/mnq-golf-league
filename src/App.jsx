@@ -139,6 +139,9 @@ export default function GolfLeagueApp() {
     schedule: false,
   });
   const [courseData, setCourseData] = useState(null);
+  // False until the first course snapshot, so pages can tell "still loading"
+  // from "nobody has set up a course".
+  const [courseLoaded, setCourseLoaded] = useState(false);
   const [scoringRules, setScoringRules] = useState(DEFAULT_SCORING);
   const [holeScores, setHoleScores] = useState({});
   const [ctpData, setCtpData] = useState([]);
@@ -362,11 +365,9 @@ export default function GolfLeagueApp() {
 
   // resetPull moved to usePullToRefresh hook (returned in destructure below).
 
-  // Re-fetch the two collections that don't have live subscriptions (course,
-  // scoring rules). Used on mount and by pull-to-refresh. league_config now has
-  // its own realtime subscription (see the subscriptions effect), so it's no
-  // longer read here — doing so would race the subscription and could briefly
-  // re-show a stale snapshot.
+  // Re-fetch course and scoring rules for pull-to-refresh; both also have live
+  // subscriptions. league_config is deliberately not read here — it would race
+  // its own subscription and could briefly re-show a stale snapshot.
   const refetchOneTimeReads = useCallback(() => {
     db.get("league_course", LF).then(docs => { if (docs.length) setCourseData(docs[0]); });
     db.get("league_scoring", LF).then(docs => { if (docs.length) setScoringRules(docs[0]); });
@@ -540,7 +541,15 @@ export default function GolfLeagueApp() {
       if (docs.length) setLeagueConfig(deserializeLeagueConfig(docs[0]));
     }));
 
-    refetchOneTimeReads();
+    // Subscribed rather than read once: on a weak signal a one-time read can
+    // fail and leave the app saying the course isn't configured.
+    unsubs.push(db.subscribe("league_course", LF, (docs) => {
+      if (docs.length) setCourseData(docs[0]);
+      setCourseLoaded(true);
+    }));
+    unsubs.push(db.subscribe("league_scoring", LF, (docs) => {
+      if (docs.length) setScoringRules(docs[0]);
+    }));
 
     return () => unsubs.forEach(u => u && u());
     // Keyed on authUser?.uid, not authUser. The body only reads the object to
@@ -548,7 +557,7 @@ export default function GolfLeagueApp() {
     // depending on the object would tear down and rebuild ten Firestore
     // listeners every time its identity changed without the uid moving.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authUser?.uid, refetchOneTimeReads]);
+  }, [authUser?.uid]);
 
   useEffect(() => {
     if (liveWeek === null || !authUser) return;
@@ -909,7 +918,17 @@ export default function GolfLeagueApp() {
         }
       }
     } catch {} // corrupted/unavailable localStorage → fall through to fetch
-    const docs = await db.get("league_hole_scores", LF);
+    // getStrict (throws), NOT db.get (returns [] on failure). An empty result
+    // from one dropped request would be written to localStorage below and
+    // trusted forever — every handicap computed from no history on that device.
+    // On failure, cache nothing so the next call retries.
+    let docs;
+    try {
+      docs = await db.getStrict("league_hole_scores", LF);
+    } catch (e) {
+      console.error("loadHistoricalRounds: fetch failed, not caching:", e);
+      return {};
+    }
     const histDocs = docs.filter(r => r.season < CURRENT_SEASON);
     const rounds = aggregateRounds(histDocs);
     historicalRoundsRef.current = rounds;
@@ -1040,9 +1059,9 @@ export default function GolfLeagueApp() {
     return byPlayer;
   }, [loadHistoricalRounds, fetchSeasonScores]);
 
-  const saveCtp = useCallback(async (data) => await db.upsert("league_ctp", { ...data, league_id: LEAGUE_ID }), []);
+  const saveCtp = useCallback(async (data) => await db.upsert("league_ctp", { ...data, league_id: LEAGUE_ID, season: CURRENT_SEASON }), []);
 
-  const saveMatchResult = useCallback(async (data) => await reported("Scorecard", db.upsert("league_match_results", { ...data, league_id: LEAGUE_ID })), [reported]);
+  const saveMatchResult = useCallback(async (data) => await reported("Scorecard", db.upsert("league_match_results", { ...data, league_id: LEAGUE_ID, season: CURRENT_SEASON })), [reported]);
   const deleteMatchResult = useCallback(async (id) => await reported("Scorecard change", db.deleteDoc("league_match_results", id)), [reported]);
   const saveGroupResult = useCallback(async (data) => await reported("Scorecard", db.upsert("league_group_results", { ...data, league_id: LEAGUE_ID })), [reported]);
   const deleteGroupResult = useCallback(async (id) => await reported("Scorecard change", db.deleteDoc("league_group_results", id)), [reported]);
@@ -1054,6 +1073,18 @@ export default function GolfLeagueApp() {
   const saveWeekSchedule = useCallback(async (w) => await db.upsert("league_schedule", { ...w, league_id: LEAGUE_ID }), []);
   const setWeekSchedule = useCallback(async (w) => await db.set("league_schedule", { ...w, league_id: LEAGUE_ID }), []);
   const deleteWeekSchedule = useCallback(async (id) => await db.deleteDoc("league_schedule", id), []);
+
+  // Atomic schedule rewrite. Ops: { type: "set"|"delete", id, data?, merge? }
+  // against league_schedule only. Generate, rain-out and undo-rain-out renumber
+  // weeks by deleting and recreating docs, so they commit as one batch: all of
+  // it lands or none of it does. THROWS on failure so callers can say so.
+  const applyScheduleOps = useCallback(async (ops) => {
+    return db.batchWrite(ops.map(op =>
+      op.type === "delete"
+        ? { type: "delete", col: "league_schedule", id: op.id }
+        : { type: "set", col: "league_schedule", id: op.id, data: { ...op.data, league_id: LEAGUE_ID }, merge: op.merge === true }
+    ));
+  }, []);
 
   // Fun rounds. `upsert` (merge) rather than `set` is load-bearing for the
   // claim path: a player writes ONLY { id, slots: { g0_s2: <pid> } }, and
@@ -1492,7 +1523,9 @@ export default function GolfLeagueApp() {
   if (authLoading) return <LoadingScreen />;
   if (!authUser) return <AuthScreen onGoogle={doGoogleSignIn} onApple={doAppleSignIn} appleEnabled={NATIVE_APPLE_ENABLED && Capacitor.isNativePlatform()} onEmail={doEmailSignIn} onPasswordReset={doPasswordReset} />;
   if (!membersLoaded) return <LoadingScreen />;
-  if (!leagueUser || !leagueUser.playerId) return <JoinScreen authUser={authUser} members={members} players={activePlayers} saveMember={saveMember} doSignOut={doSignOut} leagueConfig={leagueConfig} />;
+  // A commissioner with no player profiles to link goes straight in, since
+  // Admin is the only place to create them.
+  if (!leagueUser || (!leagueUser.playerId && !(leagueUser.isCommissioner && activePlayers.length === 0))) return <JoinScreen authUser={authUser} members={members} players={activePlayers} saveMember={saveMember} doSignOut={doSignOut} leagueConfig={leagueConfig} />;
 
   const tabs = [
     { id: "players", label: "Players", icon: "users" },
@@ -1765,13 +1798,13 @@ export default function GolfLeagueApp() {
           <ErrorBoundary>
           <Suspense fallback={TabFallback}>
           {tab === "standings" && <StandingsView teams={teams} players={activePlayers} matchResults={matchResults} leagueConfig={leagueConfig} schedule={schedule} fetchSeasonScores={fetchSeasonScores} course={courseData} fetchWeekScores={fetchWeekScores} scoringRules={scoringRules} fetchAllScores={fetchAllScores} saveMatchResult={saveMatchResult} dataLoaded={dataLoaded} leagueUser={effectiveUser} isComm={isComm} funRounds={funRounds} saveFunRound={saveFunRound} deleteFunRound={deleteFunRound} funScores={funScores} saveFunScores={saveFunScores} appToast={appToast} setPopupOpen={setPopupOpen} season={CURRENT_SEASON} />}
-          {tab === "scoring" && <LiveScoringView groupResults={groupResults} saveGroupResult={saveGroupResult} deleteGroupResult={deleteGroupResult} fetchSeasonScores={fetchSeasonScores} fetchAllScores={fetchAllScores} leagueUser={effectiveUser} players={activePlayers} teams={teams} course={courseData} schedule={schedule} holeScores={holeScores} saveScore={saveScore} scoringRules={scoringRules} matchResults={matchResults} saveMatchResult={saveMatchResult} deleteMatchResult={deleteMatchResult} ctpData={ctpData} saveCtp={saveCtp} setLiveWeek={setLiveWeek} fetchWeekScores={fetchWeekScores} isComm={isComm} commMode={commMode} leagueConfig={leagueConfig} saveWeekSchedule={saveWeekSchedule} setWeekSchedule={setWeekSchedule} deleteWeekSchedule={deleteWeekSchedule} openAllMatches={openAllMatches} onAllMatchesOpened={() => setOpenAllMatches(false)} openFinalize={openFinalize} onFinalizeOpened={() => setOpenFinalize(false)} forceWeek={forceWeek} onForceWeekUsed={() => setForceWeek(null)} setPopupOpen={setPopupOpen} recalcHandicaps={recalcHandicaps} clearWeekData={clearWeekData} autoSeedIfReady={autoSeedIfReady} attendance={attendance} saveAttendance={saveAttendance} funRounds={funRounds} saveFunRound={saveFunRound} deleteFunRound={deleteFunRound} funScores={funScores} saveFunScores={saveFunScores} season={CURRENT_SEASON} appToast={appToast} />}
+          {tab === "scoring" && <LiveScoringView courseLoading={!courseLoaded} groupResults={groupResults} saveGroupResult={saveGroupResult} deleteGroupResult={deleteGroupResult} fetchSeasonScores={fetchSeasonScores} fetchAllScores={fetchAllScores} leagueUser={effectiveUser} players={activePlayers} teams={teams} course={courseData} schedule={schedule} holeScores={holeScores} saveScore={saveScore} scoringRules={scoringRules} matchResults={matchResults} saveMatchResult={saveMatchResult} deleteMatchResult={deleteMatchResult} ctpData={ctpData} saveCtp={saveCtp} setLiveWeek={setLiveWeek} fetchWeekScores={fetchWeekScores} isComm={isComm} commMode={commMode} leagueConfig={leagueConfig} saveWeekSchedule={saveWeekSchedule} setWeekSchedule={setWeekSchedule} deleteWeekSchedule={deleteWeekSchedule} applyScheduleOps={applyScheduleOps} openAllMatches={openAllMatches} onAllMatchesOpened={() => setOpenAllMatches(false)} openFinalize={openFinalize} onFinalizeOpened={() => setOpenFinalize(false)} forceWeek={forceWeek} onForceWeekUsed={() => setForceWeek(null)} setPopupOpen={setPopupOpen} recalcHandicaps={recalcHandicaps} clearWeekData={clearWeekData} autoSeedIfReady={autoSeedIfReady} attendance={attendance} saveAttendance={saveAttendance} funRounds={funRounds} saveFunRound={saveFunRound} deleteFunRound={deleteFunRound} funScores={funScores} saveFunScores={saveFunScores} season={CURRENT_SEASON} appToast={appToast} />}
           {tab === "schedule" && <ScheduleView groupResults={groupResults} schedule={schedule} teams={teams} players={activePlayers} matchResults={matchResults} leagueUser={effectiveUser} leagueConfig={leagueConfig} course={courseData} fetchWeekScores={fetchWeekScores} fetchAllScores={fetchAllScores} scoringRules={scoringRules} isComm={isComm} saveScore={saveScore} saveMatchResult={saveMatchResult} setPopupOpen={setPopupOpen} appToast={appToast} dataLoaded={dataLoaded} attendance={attendance} saveAttendance={saveAttendance} funRounds={funRounds} saveFunRound={saveFunRound} deleteFunRound={deleteFunRound} funScores={funScores} saveFunScores={saveFunScores} season={CURRENT_SEASON} />}
           {tab === "players" && <PlayersView players={activePlayers} course={courseData} schedule={schedule} scoringRules={scoringRules} fetchAllScores={fetchAllScores} members={members} dataLoaded={dataLoaded} />}
-          {tab === "stats" && <StatsView players={activePlayers} course={courseData} schedule={schedule} scoringRules={scoringRules} fetchSeasonScores={fetchSeasonScores} fetchAllScores={fetchAllScores} leagueConfig={leagueConfig} teams={teams} matchResults={matchResults} />}
+          {tab === "stats" && <StatsView courseLoading={!courseLoaded} leagueUser={effectiveUser} players={activePlayers} course={courseData} schedule={schedule} scoringRules={scoringRules} fetchSeasonScores={fetchSeasonScores} fetchAllScores={fetchAllScores} leagueConfig={leagueConfig} teams={teams} matchResults={matchResults} />}
           {tab === "ctp" && <CTPView ctpData={ctpData} players={activePlayers} isComm={isComm} saveCtp={saveCtp} />}
           {tab === "notifications" && <NotificationsSettings leagueUser={effectiveUser} appToast={appToast} />}
-          {tab === "admin" && isComm && <AdminView groupResults={groupResults} players={players} savePlayer={savePlayer} deletePlayer={deletePlayer} teams={teams} saveTeam={saveTeam} deleteTeam={deleteTeam} schedule={schedule} saveWeekSchedule={saveWeekSchedule} setWeekSchedule={setWeekSchedule} deleteWeekSchedule={deleteWeekSchedule} course={courseData} saveCourseData={saveCourseData} scoringRules={scoringRules} saveScoringRules={saveScoringRules} leagueConfig={leagueConfig} saveLeagueConfig={saveLeagueConfig} members={members} saveMember={saveMember} deleteMember={deleteMember} authUser={authUser} matchResults={matchResults} saveMatchResult={saveMatchResult} resetSeasonData={resetSeasonData} importHistoricalScores={importHistoricalScores} recalcHandicaps={recalcHandicaps} autoSeedIfReady={autoSeedIfReady} clearWeekData={clearWeekData} fetchSeasonScores={fetchSeasonScores} fetchAllScores={fetchAllScores} />}
+          {tab === "admin" && isComm && <AdminView groupResults={groupResults} players={players} savePlayer={savePlayer} deletePlayer={deletePlayer} teams={teams} saveTeam={saveTeam} deleteTeam={deleteTeam} schedule={schedule} saveWeekSchedule={saveWeekSchedule} setWeekSchedule={setWeekSchedule} deleteWeekSchedule={deleteWeekSchedule} applyScheduleOps={applyScheduleOps} course={courseData} saveCourseData={saveCourseData} scoringRules={scoringRules} saveScoringRules={saveScoringRules} leagueConfig={leagueConfig} saveLeagueConfig={saveLeagueConfig} members={members} saveMember={saveMember} deleteMember={deleteMember} authUser={authUser} matchResults={matchResults} saveMatchResult={saveMatchResult} resetSeasonData={resetSeasonData} importHistoricalScores={importHistoricalScores} recalcHandicaps={recalcHandicaps} autoSeedIfReady={autoSeedIfReady} clearWeekData={clearWeekData} fetchSeasonScores={fetchSeasonScores} fetchAllScores={fetchAllScores} />}
           </Suspense>
           </ErrorBoundary>
           {commMode && <div style={{ height: 44 }} />}
