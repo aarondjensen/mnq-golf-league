@@ -1,10 +1,26 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { sentryVitePlugin } from '@sentry/vite-plugin'
 import { fileURLToPath } from 'node:url'
+
+// Readable crash reports: with all three SENTRY_ variables set (Vercel), the build uploads its
+// source maps to Sentry and deletes them from dist. Unset, the build is unchanged.
+const { SENTRY_AUTH_TOKEN, SENTRY_ORG, SENTRY_PROJECT, VERCEL_GIT_COMMIT_SHA: release = '' } = process.env
+const uploadMaps = !!(SENTRY_AUTH_TOKEN && SENTRY_ORG && SENTRY_PROJECT)
+const sentryUpload = uploadMaps ? [sentryVitePlugin({
+  org: SENTRY_ORG,
+  project: SENTRY_PROJECT,
+  authToken: SENTRY_AUTH_TOKEN,
+  release: release ? { name: release } : undefined,
+  sourcemaps: { filesToDeleteAfterUpload: ['dist/**/*.map'] },
+  telemetry: false,
+})] : []
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), ...sentryUpload],
+  // The build's commit, so a report says which deploy it came from.
+  define: { 'import.meta.env.VITE_RELEASE': JSON.stringify(release) },
   resolve: {
     alias: {
       // Drop ~157 KB (~45 KB gzipped) of dead RE2 regex engine that
@@ -15,6 +31,7 @@ export default defineConfig({
     },
   },
   build: {
+    sourcemap: uploadMaps ? 'hidden' : false,
     // ── Vendor chunk split ───────────────────────────────────────────────
     // Before this, everything non-lazy landed in one ~800 KB index-<hash>.js.
     // Two problems: the whole thing re-downloads on every deploy (MnQ ships

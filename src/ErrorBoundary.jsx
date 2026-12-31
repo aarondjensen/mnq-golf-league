@@ -1,5 +1,6 @@
 import { Component } from "react";
 import { K, FS, FW } from "./theme";
+import { reportError } from "./lib/errorReport";
 
 // ErrorBoundary catches runtime errors in any child component tree and renders a
 // friendly fallback instead of a blank white screen. Lazy-loaded pages (see App.jsx)
@@ -21,9 +22,9 @@ export default class ErrorBoundary extends Component {
   }
 
   componentDidCatch(error, errorInfo) {
-    // Surface the error to browser devtools and Vercel logs. If we ever wire up
-    // external error reporting (Sentry etc.), it'd go here too.
+    // Surface the error to browser devtools, and to Sentry.
     console.error("[ErrorBoundary] Caught error in lazy-loaded page:", error, errorInfo);
+    reportError(error, { source: "page-boundary" });
   }
 
   render() {

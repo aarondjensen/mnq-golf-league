@@ -3,6 +3,7 @@ import { resolveFirebaseConfig } from "./lib/firebaseConfig";
 import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, getDocs, query, where, writeBatch, onSnapshot, deleteDoc } from "firebase/firestore";
 import { getAuth, initializeAuth, indexedDBLocalPersistence, browserLocalPersistence, browserPopupRedirectResolver, signInWithPopup, signInWithRedirect, getRedirectResult, signInWithCredential, linkWithCredential, linkWithPopup, GoogleAuthProvider, OAuthProvider, signInWithEmailAndPassword, createUserWithEmailAndPassword, fetchSignInMethodsForEmail, onAuthStateChanged, signOut, updateProfile, sendPasswordResetEmail, deleteUser, reauthenticateWithCredential, EmailAuthProvider } from "firebase/auth";
 import { Capacitor } from "@capacitor/core";
+import { reportError } from "./lib/errorReport";
 
 const PROD_FIREBASE_CONFIG = {
   apiKey: "AIzaSyDW3tTWxOlrPoKiflmlh_6JPLe8vbvVEUE",
@@ -607,14 +608,14 @@ export const db = {
     try {
       await trackWrite(setDoc(doc(_db, col, String(data.id)), data, { merge: true }));
       return data;
-    } catch (e) { console.error("db.upsert error:", col, e); return null; }
+    } catch (e) { console.error("db.upsert error:", col, e); reportError(e, { source: "write-failed", op: "upsert", col }); return null; }
   },
   set: async (col, data) => {
     if (!data.id) { console.error("db.set: missing id", col, data); return null; }
     try {
       await trackWrite(setDoc(doc(_db, col, String(data.id)), data));
       return data;
-    } catch (e) { console.error("db.set error:", col, e); return null; }
+    } catch (e) { console.error("db.set error:", col, e); reportError(e, { source: "write-failed", op: "set", col }); return null; }
   },
   // Atomic bulk upsert. Splits into 500-op batches; each batch commits as a
   // transaction (all-or-nothing within the chunk). Replaces the prior
@@ -635,7 +636,7 @@ export const db = {
         await batch.commit();
         written += slice.length;
       } catch (e) {
-        console.error("db.batchUpsert error:", col, e);
+        console.error("db.batchUpsert error:", col, e); reportError(e, { source: "write-failed", op: "batchUpsert", col });
         throw e;
       }
     }
@@ -643,7 +644,7 @@ export const db = {
   },
   deleteDoc: async (col, id) => {
     try { await trackWrite(deleteDoc(doc(_db, col, String(id)))); return true; }
-    catch (e) { console.error("db.deleteDoc error:", col, e); return null; }
+    catch (e) { console.error("db.deleteDoc error:", col, e); reportError(e, { source: "write-failed", op: "deleteDoc", col }); return null; }
   },
   // Atomic mixed-op batch: ops are { type: "set"|"delete", col, id, data?,
   // merge? }. Built for the destructive schedule rewrites (generate,
@@ -681,7 +682,8 @@ export const db = {
         if (op.type === "delete") batch.delete(ref);
         else batch.set(ref, op.data, { merge: op.merge === true });
       }
-      await batch.commit();
+      try { await batch.commit(); }
+      catch (e) { reportError(e, { source: "write-failed", op: "batchWrite" }); throw e; }
     }
     return finalOps.length;
   },
@@ -695,7 +697,7 @@ export const db = {
         await batch.commit();
       }
       return true;
-    } catch (e) { console.error("db.batchDelete error:", col, e); return null; }
+    } catch (e) { console.error("db.batchDelete error:", col, e); reportError(e, { source: "write-failed", op: "batchDelete", col }); return null; }
   },
   subscribe: (col, filters = [], callback) => {
     try {
