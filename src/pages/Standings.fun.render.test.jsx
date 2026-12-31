@@ -12,9 +12,13 @@
 // renderToStaticMarkup can't click, so this pins which buttons the bar
 // OFFERS in each configuration, not what happens after a tap.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import StandingsView from "./Standings.jsx";
+
+// The fixtures' "Dec 30" means upcoming, so the clock is pinned mid-season.
+// Without this the file fails every year from Dec 31.
+vi.setSystemTime(new Date(2026, 5, 15));
 
 const PARS = [4, 4, 4, 3, 5, 4, 4, 3, 5];
 const HCPS = [1, 3, 5, 7, 9, 11, 13, 15, 17];

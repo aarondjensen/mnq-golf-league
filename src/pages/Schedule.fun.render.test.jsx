@@ -15,10 +15,14 @@
 // renderToStaticMarkup can't click, so what happens after the user taps
 // a filter isn't covered here.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import ScheduleView from "./Schedule.jsx";
 import { slotKey } from "../lib/funRounds";
+
+// The fixtures' "Dec 30" means upcoming, so the clock is pinned mid-season.
+// Without this the file fails every year from Dec 31.
+vi.setSystemTime(new Date(2026, 5, 15));
 
 const PARS = [4, 4, 4, 3, 5, 4, 4, 3, 5];
 const HCPS = [1, 3, 5, 7, 9, 11, 13, 15, 17];

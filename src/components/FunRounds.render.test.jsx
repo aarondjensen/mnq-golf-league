@@ -13,10 +13,14 @@
 // than inferred from styling. Those labels are the contract this file
 // leans on.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FunRounds, SpotManager, OpenSpotChooser, GuestForm } from "./FunRounds.jsx";
 import { slotKey } from "../lib/funRounds";
+
+// The fixtures' "Dec 30" means upcoming, so the clock is pinned mid-season.
+// Without this the file fails every year from Dec 31.
+vi.setSystemTime(new Date(2026, 5, 15));
 
 const CLAIMABLE = "Open spot — tap to fill";
 const giveUp = (name) => `${name} — tap to give up`;

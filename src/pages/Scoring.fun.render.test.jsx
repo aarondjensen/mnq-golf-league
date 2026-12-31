@@ -11,10 +11,14 @@
 // Scoring opens on that round instead. The other three views stay one
 // tap away, and nothing changes while the season is live.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import LiveScoringView from "./Scoring.jsx";
 import { slotKey } from "../lib/funRounds";
+
+// The fixtures' "Dec 30" means upcoming, so the clock is pinned mid-season.
+// Without this the file fails every year from Dec 31.
+vi.setSystemTime(new Date(2026, 5, 15));
 
 const PARS = [4, 4, 4, 3, 5, 4, 4, 3, 5];
 const HCPS = [1, 3, 5, 7, 9, 11, 13, 15, 17];
@@ -61,7 +65,7 @@ const baseProps = {
   scoringRules: { hcpRecentCount: 8, hcpBestCount: 6 },
   leagueConfig: { year: YEAR, startTime: "4:28 PM", teeInterval: 8 },
   leagueUser: { playerId: "p1", isCommissioner: false },
-  isComm: false, commMode: false,
+  isComm: false,
   fetchSeasonScores: async () => ({}),
   fetchAllScores: async () => ({}),
   fetchWeekScores: async () => ({}),

@@ -5,6 +5,7 @@ import { I } from "../components/icons";
 import { attesterPids, isAttestedBy } from "../lib/attest";
 import { resolveIndivRound, IND_WITHDRAW } from "../lib/individualRounds";
 import { getWeekSide } from "../lib/leagueConfig";
+import { AUTO_ADVANCE_MS } from "../lib/holeAdvance";
 import { formatTeeTime as fmtTeeTimeUtil, matchPids, isIndivGroupMatch, findGroupResult, weekFullyScored } from "../lib/matches";
 import { buildSeedMap, buildPlayoffSeedMap } from "../lib/seeding";
 import { LEAGUE_ID } from "../firebase";
@@ -96,7 +97,7 @@ function computeMatchStatus(t1Pids, t2Pids, getScore, getStrokes) {
 // ═══════════════════════════════════════════════════════════════
 //  MAIN COMPONENT
 // ═══════════════════════════════════════════════════════════════
-export default function LiveScoringView({ groupResults, saveGroupResult, deleteGroupResult, fetchSeasonScores, fetchAllScores, leagueUser, players, teams, course, courseLoading, schedule, holeScores, saveScore, scoringRules, matchResults, saveMatchResult, deleteMatchResult, ctpData, saveCtp, setLiveWeek, isComm, commMode, leagueConfig, saveWeekSchedule, applyScheduleOps, openAllMatches, onAllMatchesOpened, openFinalize, onFinalizeOpened, forceWeek, onForceWeekUsed, setPopupOpen, recalcHandicaps, clearWeekData, autoSeedIfReady, attendance, saveAttendance, funRounds, saveFunRound, deleteFunRound, funScores, saveFunScores, season, appToast }) {
+export default function LiveScoringView({ groupResults, saveGroupResult, deleteGroupResult, fetchSeasonScores, fetchAllScores, leagueUser, players, teams, course, courseLoading, schedule, holeScores, saveScore, scoringRules, matchResults, saveMatchResult, deleteMatchResult, ctpData, saveCtp, setLiveWeek, isComm, leagueConfig, saveWeekSchedule, applyScheduleOps, openAllMatches, onAllMatchesOpened, openFinalize, onFinalizeOpened, forceWeek, onForceWeekUsed, setPopupOpen, recalcHandicaps, clearWeekData, autoSeedIfReady, attendance, saveAttendance, funRounds, saveFunRound, deleteFunRound, funScores, saveFunScores, season, appToast }) {
   const [activeMatch, setActiveMatch] = useState(null);
   const [curHole, setCurHole] = useState(0);
   // 4-way view toggle: "myMatch" (default scoring view), "allMatches" (week
@@ -926,10 +927,10 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
         let next = curHole + 1;
         while (next < 8 && allP.every(pid => getS(pid, next) > 0)) next++;
         setCurHole(next);
-      }, 1800);
+      }, AUTO_ADVANCE_MS);
       return () => clearTimeout(timer);
     }
-    // Include curHoleScoreSig so that editing a score within the 1800ms window
+    // Include curHoleScoreSig so that editing a score within the advance window
     // (e.g. correcting a 2 to a 3 before auto-advance fires) cancels the old
     // timer and starts a fresh one. Without this dep, the timer latches at the
     // moment of first completion and can't be interrupted by subsequent edits
@@ -940,7 +941,8 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
 
   useEffect(() => {
     if (toast) {
-      const safety = setTimeout(() => setToast(null), 3000);
+      // Must outlast the advance, or "advancing..." vanishes before it does.
+      const safety = setTimeout(() => setToast(null), AUTO_ADVANCE_MS + 600);
       return () => clearTimeout(safety);
     }
   }, [toast]);
@@ -1612,8 +1614,8 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
 
         {isComm && (
           <div style={{ marginTop: 12 }}>
-            {/* Rain Out button — only visible when commish toggle is on */}
-            {commMode && !isWeekLocked && !allMatchesAttested && (
+            {/* Rain Out — commissioners only, any open week. Confirms first. */}
+            {!isWeekLocked && !allMatchesAttested && (
               <button onClick={() => {
                 const isRoundRobin = !weekSch.isPlayoff && !weekSch.seeded && !weekSch.makeupFor;
                 const lastRRWeekNum = Math.max(0, ...schedule.filter(s =>
@@ -1745,8 +1747,8 @@ export default function LiveScoringView({ groupResults, saveGroupResult, deleteG
               </button>
             )}
             {/* Attest All Signed — force-attest pending match results for this week.
-                Only visible when the commish toggle is on (matches Rain Out gate). */}
-            {commMode && !isWeekLocked && weekSignedUnattestedCount > 0 && (
+                Commissioners only. Confirms first. */}
+            {!isWeekLocked && weekSignedUnattestedCount > 0 && (
               <button onClick={handleAttestAllWeek} style={{ width: "100%", padding: 12, borderRadius: 10, marginBottom: 8, cursor: "pointer", background: K.hcpBlue + "15", border: `1.5px solid ${K.hcpBlue}50`, color: K.hcpBlue, fontSize: FS.sm, fontWeight: FW.bold }}>
                 Attest All Signed ({weekSignedUnattestedCount})
               </button>

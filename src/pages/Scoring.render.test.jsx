@@ -62,7 +62,7 @@ const baseProps = {
     playoffRounds: [{ name: "Round 1", matchups: [] }],
     consolationEnabled: true, individualizeEliminated: true,
   },
-  forceWeek: WEEK, openAllMatches: false, openFinalize: false, commMode: false,
+  forceWeek: WEEK, openAllMatches: false, openFinalize: false,
   saveScore() {}, saveMatchResult() {}, deleteMatchResult() {},
   saveGroupResult() {}, deleteGroupResult() {}, saveCtp() {}, saveAttendance() {},
   setLiveWeek() {}, fetchWeekScores: async () => ({}),

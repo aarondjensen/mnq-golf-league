@@ -28,6 +28,7 @@
 //     so there is nothing to vouch for.
 
 import { useState, useEffect, useRef } from "react";
+import { AUTO_ADVANCE_MS } from "../lib/holeAdvance";
 import { K, FS, FW } from "../theme";
 import { Card, BackBtn } from "./ui";
 import { useConfirm } from "../lib/useConfirm";
@@ -253,7 +254,7 @@ export function GroupScoring({
   }, [hasAnyScores, firstUnscored]);
 
   // Auto-advance once every live card on this hole is in. curHoleSig is a dep
-  // so correcting a score inside the 1800ms window restarts the timer instead
+  // so correcting a score inside the advance window restarts the timer instead
   // of letting the original one fire under the edit.
   useEffect(() => {
     if (!holeComplete || curHole >= 8 || allComplete) return;
@@ -266,7 +267,7 @@ export function GroupScoring({
         while (next < 8 && livePids.every(pid => getScore(pid, next) > 0)) next++;
         return next;
       });
-    }, 1800);
+    }, AUTO_ADVANCE_MS);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [holeComplete, curHole, allComplete, curHoleSig]);
@@ -705,6 +706,11 @@ export function PlayerScoreCard({ pl, score, strokes, nh, run, btns: defaultBtns
   const firstInitial = nameParts.length > 1 ? nameParts[0][0] : null;
   const displayName = firstInitial ? `${firstInitial}. ${lastName}` : lastName;
 
+  // + is for scores past the buttons on screen. From an empty card it goes one
+  // past the highest of them (a par 4 shows up to 7, so + enters 8); with a
+  // score in, it is a plain +1.
+  const plusTarget = score > 0 ? score + 1 : btns[btns.length - 1] + 1;
+
   return (
     <Card style={{ marginBottom: 3, padding: "6px 10px" }}>
       {/* Top row — initial + last name + handicap pill + stroke dots
@@ -790,7 +796,7 @@ export function PlayerScoreCard({ pl, score, strokes, nh, run, btns: defaultBtns
             </div>
           );
         })}
-        <button onClick={() => handleScore((score || par) + 1)} style={{ width: 30, height: 44, borderRadius: 8, background: K.inp, border: "none", color: K.t3, fontSize: 14, fontWeight: FW.bold, cursor: "pointer", flexShrink: 0 }}>+</button>
+        <button onClick={() => handleScore(plusTarget)} style={{ width: 30, height: 44, borderRadius: 8, background: K.inp, border: "none", color: K.t3, fontSize: 14, fontWeight: FW.bold, cursor: "pointer", flexShrink: 0 }}>+</button>
       </div>
     </Card>
   );
