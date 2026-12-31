@@ -24,7 +24,7 @@ jobs:
 
   rules:
     # firestore.rules is the only gate between a stranger and the league's
-    # data, and its 35 assertions need an emulator, so they are not part of
+    # data, and its 36 assertions need an emulator, so they are not part of
     # `npm test`. Run them whenever the rules or their test change.
     name: firestore rules
     runs-on: ubuntu-latest
@@ -45,7 +45,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
+          java-version: 25
       - if: steps.changed.outputs.rules == 'true'
         run: |
           npm i --no-save firebase-tools @firebase/rules-unit-testing
