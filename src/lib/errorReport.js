@@ -24,7 +24,7 @@ export function scrubEvent(event) {
 
 export const reportingEnabled = (dsn = DSN, prod = import.meta.env?.PROD) => !!dsn && !!prod;
 
-export function initErrorReporting({ loader = () => import("@sentry/browser"), dsn = DSN, prod = import.meta.env?.PROD, release, platform } = {}) {
+export function initErrorReporting({ loader = () => import("./sentrySdk.js"), dsn = DSN, prod = import.meta.env?.PROD, release, platform } = {}) {
   if (!reportingEnabled(dsn, prod) || starting) return starting;
   // Read now: the app may redirect, dropping the hash, before the SDK arrives.
   const testing = typeof location !== "undefined" && location.hash === "#sentry-test";
